@@ -1,5 +1,19 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+function json(body: unknown, init?: ResponseInit) {
+  const res = NextResponse.json(body, init);
+  for (const [k, v] of Object.entries(corsHeaders)) res.headers.set(k, v);
+  return res;
+}
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders });
+}
 
 export async function GET() {
   try {
@@ -19,10 +33,10 @@ export async function GET() {
         clicks: daily.filter((c: { clickedAt: Date }) => c.clickedAt.toISOString().slice(0, 10) === key).length
       };
     });
-    return NextResponse.json({ links, totalClicks, recentClicks, chart });
+    return json({ links, totalClicks, recentClicks, chart });
   } catch (error) {
     console.error("Analytics GET failed:", error);
-    return NextResponse.json(
+    return json(
       { links: 0, totalClicks: 0, recentClicks: [], chart: [], error: "Could not load analytics. Check your database connection." },
       { status: 500 }
     );

@@ -1,8 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getBaseUrl, normalizeUrl } from "@/lib/url";
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+function json(body: unknown, init?: ResponseInit) {
+  const res = NextResponse.json(body, init);
+  for (const [k, v] of Object.entries(corsHeaders)) res.headers.set(k, v);
+  return res;
+}
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders });
+}
 
 const schema = z.object({
   url: z.string().min(4).max(2048),
@@ -18,7 +32,7 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
       take: 100
     });
-    return NextResponse.json(links.map((link: { id: string; code: string; originalUrl: string; title: string | null; isActive: boolean; expiresAt: Date | null; createdAt: Date; _count: { clicks: number } }) => ({
+    return json(links.map((link: { id: string; code: string; originalUrl: string; title: string | null; isActive: boolean; expiresAt: Date | null; createdAt: Date; _count: { clicks: number } }) => ({
       id: link.id,
       code: link.code,
       originalUrl: link.originalUrl,
@@ -31,7 +45,7 @@ export async function GET() {
     })));
   } catch (error) {
     console.error("Links GET failed:", error);
-    return NextResponse.json({ error: "Could not load links. Check your database connection and run Prisma setup." }, { status: 500 });
+    return json({ error: "Could not load links. Check your database connection and run Prisma setup." }, { status: 500 });
   }
 }
 
@@ -41,10 +55,10 @@ export async function POST(request: NextRequest) {
     const originalUrl = normalizeUrl(body.url);
     const code = body.customCode?.trim() || nanoid(7);
     if (!/^[a-zA-Z0-9_-]{3,40}$/.test(code)) {
-      return NextResponse.json({ error: "Custom codes must be 3-40 characters and use only letters, numbers, hyphens, or underscores." }, { status: 400 });
+      return json({ error: "Custom codes must be 3-40 characters and use only letters, numbers, hyphens, or underscores." }, { status: 400 });
     }
     if (["api", "dashboard", "links", "qr", "analytics", "settings", "favicon.ico"].includes(code.toLowerCase())) {
-      return NextResponse.json({ error: "That short code is reserved. Choose another one." }, { status: 400 });
+      return json({ error: "That short code is reserved. Choose another one." }, { status: 400 });
     }
     const link = await prisma.link.create({
       data: {
@@ -55,10 +69,10 @@ export async function POST(request: NextRequest) {
         qrCode: { create: {} }
       }
     });
-    return NextResponse.json({ ...link, shortUrl: `${getBaseUrl()}/${link.code}` }, { status: 201 });
+    return json({ ...link, shortUrl: `${getBaseUrl()}/${link.code}` }, { status: 201 });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Unable to create link.";
     const conflict = message.toLowerCase().includes("unique constraint");
-    return NextResponse.json({ error: conflict ? "That short code is already taken." : message }, { status: conflict ? 409 : 400 });
+    return json({ error: conflict ? "That short code is already taken." : message }, { status: conflict ? 409 : 400 });
   }
 }

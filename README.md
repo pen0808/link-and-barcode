@@ -1,30 +1,59 @@
-# LinkForge
+﻿# LinkForge
 
-A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and PostgreSQL.
+A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and SQLite/PostgreSQL.
 
 ## Features
 - Create short URLs with generated or custom codes
 - Dynamic redirects with click recording
-- Dynamic QR codes for each short link
+- **QR code generator that works independently** (any text/URL, no short link required)
 - Download QR codes as PNG or SVG
 - Customize QR foreground/background colours
 - Edit destinations, pause/activate, expire and delete links
 - Search links and view click counts
 - Basic seven-day click chart
-- QR scan attribution: generated QR codes include `?src=qr`, so scans are counted separately from ordinary link clicks
+- Works on **Vercel** (full app) and **GitHub Pages** (QR generator; link shortening connects to your Vercel backend)
 
-## Requirements
-- Node.js 20.9+
-- PostgreSQL database
-- npm
+## How hosting works
 
-## Setup
+| Feature | Vercel (server) | GitHub Pages (static) |
+|---|---|---|
+| QR code generator (any text/URL) | ✅ | ✅ (runs in the browser) |
+| Shorten links / redirects / analytics | ✅ | ✅ *when connected to a Vercel backend* |
+
+- **GitHub Pages** can only host static files, so it cannot run the link-shortening API or database by itself. The QR generator is fully client-side and works there.
+- **Vercel** runs the full app (API + database + redirects).
+- To make link shortening work *from* the GitHub Pages site too, deploy the same repo to Vercel and point the Pages build at it (see below).
+
+## Deploy to Vercel (full app, recommended)
+
+1. Push this repo to GitHub and import it in [Vercel](https://vercel.com/new).
+2. Set environment variables in Vercel:
+   - `DATABASE_URL` — a hosted database connection string (SQLite files do **not** persist on Vercel). Use a hosted Postgres (Vercel Postgres / Neon / Supabase) or Turso/libSQL. For Postgres, also change `provider = "sqlite"` to `provider = "postgresql"` in `prisma/schema.prisma`.
+   - `NEXT_PUBLIC_APP_URL` — your Vercel URL, e.g. `https://your-app.vercel.app` (no trailing slash)
+3. Build command: `npm run build` (runs `prisma generate && next build`).
+4. Run `npx prisma db push` against the production database once (or use Prisma migrations).
+
+## Deploy to GitHub Pages (QR generator + optional link backend)
+
+This repo includes a GitHub Actions workflow (`.github/workflows/deploy-pages.yml`) that builds a static export and deploys it to GitHub Pages.
+
+1. In your GitHub repo go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions**.
+2. Push to `main` (or run the workflow manually). The site will be published at:
+   - project site: `https://<user>.github.io/<repo>/`
+   - (it will NOT be at `https://<user>.github.io/` unless this is your `<user>.github.io` repo)
+3. **To enable link shortening on the GitHub Pages site**, deploy the full app to Vercel first, then add these repo variables in **Settings → Secrets and variables → Actions → Variables**:
+   - `NEXT_PUBLIC_API_BASE_URL` = `https://your-app.vercel.app` (your Vercel deployment)
+   - `NEXT_PUBLIC_APP_URL` = `https://your-app.vercel.app`
+   Re-run the Pages workflow after setting them. The QR generator works either way.
+
+## Local development
+
 1. Install dependencies:
    ```bash
    npm install
    ```
 2. Copy `.env.example` to `.env` and set `DATABASE_URL`.
-3. Set `NEXT_PUBLIC_APP_URL` to your public app origin. Locally use `http://localhost:3000`; in production use your deployed domain, without a trailing slash.
+3. Set `NEXT_PUBLIC_APP_URL` to your public app origin. Locally use `http://localhost:3000`.
 4. Create database tables and generate Prisma Client:
    ```bash
    npx prisma db push
@@ -37,17 +66,16 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
 
 Open http://localhost:3000.
 
-## Deploy
-Deploy to Vercel or another Node-compatible host. Configure `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` in the hosting environment. Run `npx prisma db push` against the production database before first use, or use Prisma migrations for a production migration workflow.
-
 ## API
 - `GET /api/links` — list recent links and click totals
 - `POST /api/links` — create a link; JSON: `{ "url": "https://example.com", "title": "Campaign", "customCode": "summer", "expiresAt": "" }`
 - `PATCH /api/links/:id` — update `{ "url": "...", "title": "...", "isActive": true, "expiresAt": "" }`
 - `DELETE /api/links/:id` — delete a link and its click history
-- `GET /api/links/:id/qr?format=png|svg&fg=%23111111&bg=%23ffffff` — download QR
+- `GET /api/links/:id/qr?format=png|svg&fg=%23111111&bg=%23ffffff` — download QR for a saved link
+- `GET /api/qr?text=...&format=png|svg&fg=...&bg=...` — generate a QR for any text/URL (standalone)
 - `GET /api/analytics` — aggregate click totals and recent daily counts
 - `GET /:code` — record a click and redirect
 
-## Production hardening before public launch
-This starter is a functional single-workspace MVP, not a multi-tenant SaaS yet. Before accepting public users, add authentication and per-user authorization, API rate limiting, bot filtering, abuse reporting/blocklists, safe redirect review, privacy disclosures/retention controls, and proper Prisma migrations. Add country-level analytics through a trusted edge/geolocation provider; this starter intentionally does not guess a visitor's country.
+## Notes
+- The QR generator and link shortener work independently.
+- Before accepting public users, add authentication, rate limiting, abuse protection, and proper migrations.

@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import QRCode from "qrcode";
 
 type LinkItem = {
   id: string; code: string; originalUrl: string; title: string | null; isActive: boolean;
@@ -13,6 +14,9 @@ type QrSource = "custom" | "link";
 function isExpired(expiresAt: string | null) {
   return !!expiresAt && new Date(expiresAt).getTime() <= Date.now();
 }
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
+const api = (path: string) => `${API_BASE}${path}`;
 
 export default function Dashboard() {
   const [links, setLinks] = useState<LinkItem[]>([]);
@@ -32,25 +36,37 @@ export default function Dashboard() {
   const [qrSource, setQrSource] = useState<QrSource>("custom");
   const [qrFg, setQrFg] = useState("#111111");
   const [qrBg, setQrBg] = useState("#ffffff");
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  const [qrSvg, setQrSvg] = useState("");
   const [tab, setTab] = useState<"links" | "analytics">("links");
+  const [backendAvailable, setBackendAvailable] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    setError("");
     try {
-      const [linksRes, analyticsRes] = await Promise.all([fetch("/api/links", { cache: "no-store" }), fetch("/api/analytics", { cache: "no-store" })]);
+      const [linksRes, analyticsRes] = await Promise.all([fetch(api("/api/links"), { cache: "no-store" }), fetch(api("/api/analytics"), { cache: "no-store" })]);
+      const contentType = linksRes.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) throw new Error("NO_BACKEND");
       const linksJson = await linksRes.json();
-      const analyticsJson = await analyticsRes.json();
+      const analyticsJson = await analyticsRes.json().catch(() => ({}));
       if (!linksRes.ok) throw new Error(linksJson.error || "Could not load links.");
-      if (!analyticsRes.ok) throw new Error(analyticsJson.error || "Could not load analytics.");
       setLinks(Array.isArray(linksJson) ? linksJson : []);
       setAnalytics({
         links: Number(analyticsJson.links || 0),
         totalClicks: Number(analyticsJson.totalClicks || 0),
         chart: Array.isArray(analyticsJson.chart) ? analyticsJson.chart : []
       });
+      setBackendAvailable(true);
+      setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
+      // On static hosts (e.g. GitHub Pages) there is no backend - keep QR working.
+      setBackendAvailable(false);
+      setLinks([]);
+      setAnalytics({ links: 0, totalClicks: 0, chart: [] });
+      const msg = e instanceof Error ? e.message : "";
+      // Don't show a scary error when we're simply running without a backend (static/GitHub Pages).
+      if (msg && msg !== "NO_BACKEND" && API_BASE) setError(msg);
+      else setError("");
     } finally {
       setLoading(false);
     }
@@ -66,7 +82,7 @@ export default function Dashboard() {
 
   const selected = useMemo(() => links.find((l) => l.id === selectedId) || null, [links, selectedId]);
   const effectiveQrText = qrPreviewText.trim();
-  const hasQr = effectiveQrText.length > 0;
+  const hasQr = effectiveQrText.length > 0 && !!qrDataUrl;
 
   const notify = (message: string) => {
     setNotice(message);
@@ -85,6 +101,31 @@ export default function Dashboard() {
       return raw;
     }
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    async function renderQr() {
+      const text = effectiveQrText;
+      if (!text) { setQrDataUrl(""); setQrSvg(""); return; }
+      if (qrFg.toLowerCase() === qrBg.toLowerCase()) {
+        setQrDataUrl(""); setQrSvg("");
+        setError("Foreground and background colors must be different.");
+        return;
+      }
+      try {
+        const opts = { color: { dark: qrFg, light: qrBg }, margin: 2, width: 900, errorCorrectionLevel: "H" as const };
+        const [url, svg] = await Promise.all([
+          QRCode.toDataURL(text, { ...opts, type: "image/png" }),
+          QRCode.toString(text, { ...opts, type: "svg" })
+        ]);
+        if (!cancelled) { setQrDataUrl(url); setQrSvg(svg); }
+      } catch {
+        if (!cancelled) { setQrDataUrl(""); setQrSvg(""); setError("Could not generate QR code."); }
+      }
+    }
+    void renderQr();
+    return () => { cancelled = true; };
+  }, [effectiveQrText, qrFg, qrBg]);
 
   function generateQr(e: React.FormEvent) {
     e.preventDefault();
@@ -107,12 +148,32 @@ export default function Dashboard() {
     document.getElementById("qr-studio")?.scrollIntoView({ behavior: "smooth" });
   }
 
+  function downloadQr(format: "png" | "svg") {
+    const name = `linkforge-qr.${format}`;
+    const blob = format === "svg"
+      ? new Blob([qrSvg], { type: "image/svg+xml" })
+      : dataUrlToBlob(qrDataUrl);
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(href);
+  }
+
+  function dataUrlToBlob(dataUrl: string) {
+    const [meta, data] = dataUrl.split(",");
+    const mime = /data:(.*?);/.exec(meta)?.[1] || "image/png";
+    const bin = atob(data || "");
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
   async function createLink(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setCreating(true);
     try {
-      const response = await fetch("/api/links", {
+      const response = await fetch(api("/api/links"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, title, customCode, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : "" })
@@ -145,7 +206,7 @@ export default function Dashboard() {
   async function removeLink(link: LinkItem) {
     if (!confirm(`Delete ${link.shortUrl}? This also deletes its click history.`)) return;
     setError("");
-    const response = await fetch(`/api/links/${link.id}`, { method: "DELETE" });
+    const response = await fetch(api(`/api/links/${link.id}`), { method: "DELETE" });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       setError(result.error || "Could not delete link.");
@@ -158,7 +219,7 @@ export default function Dashboard() {
 
   async function toggleLink(link: LinkItem) {
     setError("");
-    const response = await fetch(`/api/links/${link.id}`, {
+    const response = await fetch(api(`/api/links/${link.id}`), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isActive: !link.isActive })
@@ -174,19 +235,9 @@ export default function Dashboard() {
 
   const shortDomain = typeof window !== "undefined" ? window.location.host : "yourdomain.com";
   const maxChart = Math.max(1, ...analytics.chart.map((x) => x.clicks));
-  const qrImageSrc = hasQr
-    ? `/api/qr?text=${encodeURIComponent(effectiveQrText)}&fg=${encodeURIComponent(qrFg)}&bg=${encodeURIComponent(qrBg)}&format=png`
-    : "";
-  const qrDownloadPng = hasQr
-    ? `/api/qr?text=${encodeURIComponent(effectiveQrText)}&fg=${encodeURIComponent(qrFg)}&bg=${encodeURIComponent(qrBg)}&format=png&download=1`
-    : "";
-  const qrDownloadSvg = hasQr
-    ? `/api/qr?text=${encodeURIComponent(effectiveQrText)}&fg=${encodeURIComponent(qrFg)}&bg=${encodeURIComponent(qrBg)}&format=svg&download=1`
-    : "";
-
   return <main className="min-h-screen">
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
-      <a href="/" className="mb-12 flex items-center gap-3 text-xl font-bold tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white"><Link2 size={19}/></span>linkforge</a>
+      <a href="./" className="mb-12 flex items-center gap-3 text-xl font-bold tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white"><Link2 size={19}/></span>linkforge</a>
       <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-neutral-400">Workspace</p>
       <nav className="space-y-1">
         <button onClick={() => setTab("links")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${tab === "links" ? "bg-neutral-100 text-black" : "text-neutral-500 hover:bg-neutral-50"}`}><Link2 size={17}/> My links</button>
@@ -203,10 +254,11 @@ export default function Dashboard() {
     <section className="lg:pl-[244px]">
       <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-line bg-white/90 px-5 backdrop-blur md:px-9">
         <div><p className="text-xs text-neutral-400">Workspace / <span className="text-neutral-700">{tab === "links" ? "My links" : "Analytics"}</span></p><h1 className="mt-1 text-lg font-semibold">{tab === "links" ? "Link management" : "Performance overview"}</h1></div>
-        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/> All systems operational</span><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
+        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className={`h-1.5 w-1.5 rounded-full ${backendAvailable ? "bg-emerald-500" : "bg-amber-500"}`}/> {backendAvailable ? "Link service ready" : "QR-only mode (no link server)"}</span><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
       </header>
 
       <div className="mx-auto max-w-[1440px] space-y-7 p-5 md:p-9">
+        {!backendAvailable && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"><strong>QR codes work here.</strong> Link shortening needs the app running on a server (like Vercel) with a database. On GitHub Pages you can still create and download QR codes, but short links/analytics won&apos;t be saved.</div>}
         {error && <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><X size={16}/></button></div>}
         {notice && <div className="fixed right-5 top-20 z-50 flex items-center gap-2 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl"><Check size={16}/>{notice}</div>}
 
@@ -218,7 +270,7 @@ export default function Dashboard() {
 
         <div id="create-link" className="grid gap-6 xl:grid-cols-[1.45fr_.85fr]">
           <div className="rounded-2xl border border-line bg-white p-5 shadow-soft md:p-7">
-            <div className="mb-6 flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Sparkles size={14}/> QUICK CREATE</div><h2 className="text-xl font-semibold tracking-tight">Shorten a long URL</h2><p className="mt-1 text-sm text-neutral-500">Create a clean, shareable link in seconds.</p></div><div className="hidden rounded-xl bg-neutral-100 p-3 sm:block"><Link2 size={20}/></div></div>
+            <div className="mb-6 flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Sparkles size={14}/> QUICK CREATE</div><h2 className="text-xl font-semibold tracking-tight">Shorten a long URL</h2><p className="mt-1 text-sm text-neutral-500">Create a clean, shareable link in seconds. <span className="text-neutral-400">(Needs server hosting like Vercel.)</span></p></div><div className="hidden rounded-xl bg-neutral-100 p-3 sm:block"><Link2 size={20}/></div></div>
             <form onSubmit={createLink} className="space-y-4">
               <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Destination URL <span className="text-red-500">*</span></label><input required type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com/your/very/long/link" className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3.5 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/></div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -231,7 +283,7 @@ export default function Dashboard() {
           </div>
 
           <div id="qr-studio" className="rounded-2xl border border-line bg-white p-5 shadow-soft md:p-7">
-            <div className="mb-5 flex items-center justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><QrCode size={14}/> QR CODE STUDIO</div><h2 className="text-xl font-semibold tracking-tight">Create a QR code</h2><p className="mt-1 text-sm text-neutral-500">Generate a QR code from any text or URL. It works on its own, or you can use a short link.</p></div></div>
+            <div className="mb-5 flex items-center justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><QrCode size={14}/> QR CODE STUDIO</div><h2 className="text-xl font-semibold tracking-tight">Create a QR code</h2><p className="mt-1 text-sm text-neutral-500">Generate a QR code from any text or URL. Works on its own, even on GitHub Pages.</p></div></div>
             <form onSubmit={generateQr} className="space-y-3">
               <label className="block text-xs font-semibold text-neutral-600">Text or URL</label>
               <textarea value={qrText} onChange={e => setQrText(e.target.value)} placeholder="https://example.com or any text" rows={3} className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/>
@@ -241,9 +293,9 @@ export default function Dashboard() {
               </div>
             </form>
             <div className="mt-5 flex min-h-[188px] flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-center">
-              {hasQr ? <><img src={qrImageSrc} alt="Generated QR code preview" className="h-36 w-36 mix-blend-multiply"/><p className="mt-2 max-w-full truncate text-xs font-semibold">{effectiveQrText}</p><p className="mt-1 text-[11px] text-neutral-400">{qrSource === "link" ? "Using a short link" : "Using custom content"}</p></> : <><div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm"><QrCode size={27}/></div><p className="text-sm font-medium">Your QR preview appears here</p><p className="mt-1 text-xs text-neutral-400">Enter any text/URL above, or pick a short link from your list.</p></>}
+              {hasQr ? <><img src={qrDataUrl} alt="Generated QR code preview" className="h-36 w-36 mix-blend-multiply"/><p className="mt-2 max-w-full truncate text-xs font-semibold">{effectiveQrText}</p><p className="mt-1 text-[11px] text-neutral-400">{qrSource === "link" ? "Using a short link" : "Using custom content"}</p></> : <><div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm"><QrCode size={27}/></div><p className="text-sm font-medium">Your QR preview appears here</p><p className="mt-1 text-xs text-neutral-400">Enter any text/URL above, or pick a short link from your list.</p></>}
             </div>
-            {hasQr && <div className="mt-4 space-y-3"><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Foreground</label><input type="color" value={qrFg} onChange={e => setQrFg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Background</label><input type="color" value={qrBg} onChange={e => setQrBg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="grid grid-cols-2 gap-2"><a href={qrDownloadPng} className="rounded-lg bg-ink px-3 py-2.5 text-center text-xs font-semibold text-white">Download PNG</a><a href={qrDownloadSvg} className="rounded-lg border border-line px-3 py-2.5 text-center text-xs font-semibold">Download SVG</a></div></div>}
+            {hasQr && <div className="mt-4 space-y-3"><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Foreground</label><input type="color" value={qrFg} onChange={e => setQrFg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Background</label><input type="color" value={qrBg} onChange={e => setQrBg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="grid grid-cols-2 gap-2"><button onClick={() => downloadQr("png")} className="rounded-lg bg-ink px-3 py-2.5 text-center text-xs font-semibold text-white">Download PNG</button><button onClick={() => downloadQr("svg")} className="rounded-lg border border-line px-3 py-2.5 text-center text-xs font-semibold">Download SVG</button></div></div>}
             {!hasQr && <div className="mt-4 flex items-center gap-2 text-xs text-neutral-400"><Settings2 size={14}/> Colors and downloads unlock after you generate a QR code.</div>}
           </div>
         </div>
@@ -252,7 +304,7 @@ export default function Dashboard() {
 
         <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-soft">
           <div className="flex flex-col justify-between gap-4 border-b border-line p-5 sm:flex-row sm:items-center"><div><h2 className="font-semibold">Your links</h2><p className="mt-1 text-xs text-neutral-400">Manage destinations, QR codes and performance.</p></div><div className="relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search links..." className="w-full rounded-lg border border-line py-2.5 pl-9 pr-3 text-xs outline-none focus:border-neutral-500 sm:w-64"/></div></div>
-          {loading ? <div className="flex justify-center py-16"><Loader2 className="animate-spin text-neutral-400"/></div> : filtered.length === 0 ? <div className="py-16 text-center"><Globe2 className="mx-auto mb-3 text-neutral-300" size={28}/><p className="text-sm font-medium">No links found</p><p className="mt-1 text-xs text-neutral-400">{links.length ? "Try another search." : "Create your first short link above."}</p></div> :
+          {loading ? <div className="flex justify-center py-16"><Loader2 className="animate-spin text-neutral-400"/></div> : filtered.length === 0 ? <div className="py-16 text-center"><Globe2 className="mx-auto mb-3 text-neutral-300" size={28}/><p className="text-sm font-medium">No links found</p><p className="mt-1 text-xs text-neutral-400">{links.length ? "Try another search." : backendAvailable ? "Create your first short link above." : "Short links need server hosting (Vercel). QR codes work here."}</p></div> :
             <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left"><thead className="bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-400"><tr><th className="px-5 py-3">Short link</th><th className="px-5 py-3">Destination</th><th className="px-5 py-3">Clicks</th><th className="px-5 py-3">Status</th><th className="px-5 py-3">Created</th><th className="px-5 py-3">Actions</th></tr></thead><tbody className="divide-y divide-line">{filtered.map((link) => {
               const expired = isExpired(link.expiresAt);
               const active = link.isActive && !expired;

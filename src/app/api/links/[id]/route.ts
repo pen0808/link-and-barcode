@@ -1,8 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeUrl } from "@/lib/url";
 
 type Context = { params: Promise<{ id: string }> };
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
+function json(body: unknown, init?: ResponseInit) {
+  const res = NextResponse.json(body, init);
+  for (const [k, v] of Object.entries(corsHeaders)) res.headers.set(k, v);
+  return res;
+}
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders });
+}
 
 export async function PATCH(request: NextRequest, { params }: Context) {
   try {
@@ -15,15 +28,15 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     if (typeof body.isActive === "boolean") data.isActive = body.isActive;
     if (typeof body.expiresAt === "string") data.expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
     if (Object.keys(data).length === 0) {
-      return NextResponse.json({ error: "No valid fields to update." }, { status: 400 });
+      return json({ error: "No valid fields to update." }, { status: 400 });
     }
 
     const link = await prisma.link.update({ where: { id }, data });
-    return NextResponse.json(link);
+    return json(link);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Update failed.";
     const notFound = message.toLowerCase().includes("record to update not found");
-    return NextResponse.json({ error: notFound ? "Link not found." : message }, { status: notFound ? 404 : 400 });
+    return json({ error: notFound ? "Link not found." : message }, { status: notFound ? 404 : 400 });
   }
 }
 
@@ -31,10 +44,10 @@ export async function DELETE(_request: NextRequest, { params }: Context) {
   try {
     const { id } = await params;
     await prisma.link.delete({ where: { id } });
-    return NextResponse.json({ success: true });
+    return json({ success: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Delete failed.";
     const notFound = message.toLowerCase().includes("record to delete does not exist");
-    return NextResponse.json({ error: notFound ? "Link not found." : message }, { status: notFound ? 404 : 500 });
+    return json({ error: notFound ? "Link not found." : message }, { status: notFound ? 404 : 500 });
   }
 }
