@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -25,7 +25,7 @@ const schema = z.object({
   expiresAt: z.string().datetime().optional().or(z.literal(""))
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const links = await prisma.link.findMany({
       include: { _count: { select: { clicks: true } } },
@@ -41,7 +41,7 @@ export async function GET() {
       expiresAt: link.expiresAt,
       createdAt: link.createdAt,
       clicks: link._count.clicks,
-      shortUrl: `${getBaseUrl()}/${link.code}`
+      shortUrl: `${getBaseUrl(request)}/${link.code}`
     })));
   } catch (error) {
     console.error("Links GET failed:", error);
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
         qrCode: { create: {} }
       }
     });
-    return json({ ...link, shortUrl: `${getBaseUrl()}/${link.code}` }, { status: 201 });
+    return json({ ...link, shortUrl: `${getBaseUrl(request)}/${link.code}` }, { status: 201 });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Unable to create link.";
     const conflict = message.toLowerCase().includes("unique constraint");

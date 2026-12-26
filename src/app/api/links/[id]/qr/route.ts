@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
 import { getBaseUrl } from "@/lib/url";
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest, { params }: Context) {
       return json({ error: "Foreground and background colors must be different." }, { status: 400 });
     }
 
-    const target = `${getBaseUrl()}/${link.code}?src=qr`;
+    const target = `${getBaseUrl(request)}/${link.code}?src=qr`;
     const options = { color: { dark: fg, light: bg }, margin: 2, width: 900, errorCorrectionLevel: "H" as const };
 
     if (format === "svg") {

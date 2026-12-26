@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
@@ -40,6 +40,8 @@ export default function Dashboard() {
   const [qrSvg, setQrSvg] = useState("");
   const [tab, setTab] = useState<"links" | "analytics">("links");
   const [backendAvailable, setBackendAvailable] = useState(true);
+  const [shortDomain, setShortDomain] = useState("yourdomain.com");
+  const [minExpiresAt, setMinExpiresAt] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -72,7 +74,11 @@ export default function Dashboard() {
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    setShortDomain(window.location.host);
+    setMinExpiresAt(new Date().toISOString().slice(0, 16));
+    void refresh();
+  }, [refresh]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -233,7 +239,6 @@ export default function Dashboard() {
     notify(link.isActive ? "Link paused." : "Link activated.");
   }
 
-  const shortDomain = typeof window !== "undefined" ? window.location.host : "yourdomain.com";
   const maxChart = Math.max(1, ...analytics.chart.map((x) => x.clicks));
   return <main className="min-h-screen">
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
@@ -277,7 +282,7 @@ export default function Dashboard() {
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Link title <span className="font-normal text-neutral-400">(optional)</span></label><input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Summer campaign" className="w-full rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-neutral-500"/></div>
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Custom back-half <span className="font-normal text-neutral-400">(optional)</span></label><div className="flex overflow-hidden rounded-xl border border-line"><span className="bg-neutral-50 px-3 py-3 text-xs text-neutral-400">{shortDomain}/</span><input value={customCode} onChange={e => setCustomCode(e.target.value)} placeholder="my-link" className="min-w-0 flex-1 px-2 py-3 text-sm outline-none"/></div></div>
               </div>
-              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Expiration date <span className="font-normal text-neutral-400">(optional)</span></label><input type="datetime-local" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} min={new Date().toISOString().slice(0,16)} className="rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-neutral-500"/></div>
+              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Expiration date <span className="font-normal text-neutral-400">(optional)</span></label><input type="datetime-local" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} min={minExpiresAt || undefined} className="rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-neutral-500"/></div>
               <div className="flex flex-col justify-between gap-3 border-t border-line pt-4 sm:flex-row sm:items-center"><p className="flex items-center gap-2 text-xs text-neutral-400"><ShieldCheck size={15}/> Your original destination stays editable.</p><button disabled={creating} className="flex items-center justify-center gap-2 rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-60">{creating ? <Loader2 className="animate-spin" size={16}/> : <Link2 size={16}/>} {creating ? "Creating..." : "Create short link"}</button></div>
             </form>
           </div>
