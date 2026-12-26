@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Link {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  originalUrl String
+  title       String?
+  isActive    Boolean  @default(true)
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  clicks      Click[]
+  qrCode      QRCode?
+  @@index([createdAt])
+}
+
+model Click {
+  id          String   @id @default(cuid())
+  linkId      String
+  clickedAt   DateTime @default(now())
+  referrer    String?
+  userAgent   String?
+  device      String?
+  country     String?
+  source      String   @default("link")
+  link        Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  @@index([linkId, clickedAt])
+}
+
+model QRCode {
+  id        String   @id @default(cuid())
+  linkId    String   @unique
+  foreground String @default("#111111")
+  background String @default("#ffffff")
+  createdAt DateTime @default(now())
+  link      Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+}
+
