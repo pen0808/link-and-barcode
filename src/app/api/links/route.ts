@@ -19,7 +19,7 @@ export async function OPTIONS() {
 }
 
 const schema = z.object({
-  url: z.string().min(4).max(2048),
+  url: z.string().min(1).max(10000),
   title: z.string().max(120).optional(),
   customCode: z.string().max(40).optional(),
   expiresAt: z.string().datetime().optional().or(z.literal(""))
@@ -71,6 +71,9 @@ export async function POST(request: NextRequest) {
     });
     return json({ ...link, shortUrl: `${getBaseUrl(request)}/${link.code}` }, { status: 201 });
   } catch (error: unknown) {
+    if (error instanceof z.ZodError) {
+      return json({ error: "Enter a valid link (up to 10,000 characters)." }, { status: 400 });
+    }
     const message = error instanceof Error ? error.message : "Unable to create link.";
     const conflict = message.toLowerCase().includes("unique constraint");
     return json({ error: conflict ? "That short code is already taken." : message }, { status: conflict ? 409 : 400 });

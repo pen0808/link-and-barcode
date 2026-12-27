@@ -1,9 +1,36 @@
+const SCHEME_PATTERN = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+// Schemes that can execute script in the browser must never be used as redirect targets.
+const UNSAFE_SCHEMES = new Set(["javascript", "data", "vbscript"]);
+
+function looksLikeHost(value: string) {
+  return value.includes(".") || value.toLowerCase() === "localhost" || value.startsWith("[");
+}
+
 export function normalizeUrl(input: string) {
   const raw = input.trim();
-  const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  const url = new URL(withProtocol);
-  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only HTTP and HTTPS URLs are supported.");
-  if (!url.hostname.includes(".") && url.hostname !== "localhost") throw new Error("Enter a valid website address.");
+  if (!raw) throw new Error("Enter a link to shorten.");
+
+  const schemeMatch = SCHEME_PATTERN.exec(raw);
+  // "example.com:8080" or "localhost:3000" is a host with a port, not a URI scheme.
+  const hasScheme = !!schemeMatch && !looksLikeHost(schemeMatch[1]);
+
+  if (!hasScheme && !looksLikeHost(raw.split(/[/?#]/)[0].split(":")[0])) {
+    throw new Error("Enter a valid link (e.g. https://wa.me/1234567890).");
+  }
+
+  let url: URL;
+  try {
+    url = new URL(hasScheme ? raw : `https://${raw}`);
+  } catch {
+    throw new Error("Enter a valid link.");
+  }
+
+  if (UNSAFE_SCHEMES.has(url.protocol.slice(0, -1).toLowerCase())) {
+    throw new Error("That link type is not supported.");
+  }
+  if ((url.protocol === "http:" || url.protocol === "https:") && !url.hostname) {
+    throw new Error("Enter a valid website address.");
+  }
   return url.toString();
 }
 

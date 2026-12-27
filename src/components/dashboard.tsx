@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import QRCode from "qrcode";
+import { normalizeUrl } from "@/lib/url";
 
 type LinkItem = {
   id: string; code: string; originalUrl: string; title: string | null; isActive: boolean;
@@ -99,10 +100,7 @@ export default function Dashboard() {
     const raw = value.trim();
     if (!raw) return "";
     try {
-      const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-      const parsed = new URL(withProtocol);
-      if (!["http:", "https:"].includes(parsed.protocol)) return raw;
-      return parsed.toString();
+      return normalizeUrl(raw);
     } catch {
       return raw;
     }
@@ -275,9 +273,9 @@ export default function Dashboard() {
 
         <div id="create-link" className="grid gap-6 xl:grid-cols-[1.45fr_.85fr]">
           <div className="rounded-2xl border border-line bg-white p-5 shadow-soft md:p-7">
-            <div className="mb-6 flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Sparkles size={14}/> QUICK CREATE</div><h2 className="text-xl font-semibold tracking-tight">Shorten a long URL</h2><p className="mt-1 text-sm text-neutral-500">Create a clean, shareable link in seconds. <span className="text-neutral-400">(Needs server hosting like Vercel.)</span></p></div><div className="hidden rounded-xl bg-neutral-100 p-3 sm:block"><Link2 size={20}/></div></div>
+            <div className="mb-6 flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Sparkles size={14}/> QUICK CREATE</div><h2 className="text-xl font-semibold tracking-tight">Shorten any link</h2><p className="mt-1 text-sm text-neutral-500">Create a clean, shareable link in seconds. <span className="text-neutral-400">(Needs server hosting like Vercel.)</span></p></div><div className="hidden rounded-xl bg-neutral-100 p-3 sm:block"><Link2 size={20}/></div></div>
             <form onSubmit={createLink} className="space-y-4">
-              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Destination URL <span className="text-red-500">*</span></label><input required type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com/your/very/long/link" className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3.5 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/></div>
+              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Destination link <span className="text-red-500">*</span></label><input required type="text" inputMode="url" autoComplete="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://wa.me/2348012345678 or any link" className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3.5 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/></div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Link title <span className="font-normal text-neutral-400">(optional)</span></label><input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Summer campaign" className="w-full rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-neutral-500"/></div>
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Custom back-half <span className="font-normal text-neutral-400">(optional)</span></label><div className="flex overflow-hidden rounded-xl border border-line"><span className="bg-neutral-50 px-3 py-3 text-xs text-neutral-400">{shortDomain}/</span><input value={customCode} onChange={e => setCustomCode(e.target.value)} placeholder="my-link" className="min-w-0 flex-1 px-2 py-3 text-sm outline-none"/></div></div>

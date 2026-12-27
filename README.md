@@ -3,7 +3,7 @@
 A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and SQLite/PostgreSQL.
 
 ## Features
-- Create short URLs with generated or custom codes
+- Create short URLs with generated or custom codes (any link: web URLs, bare domains, and app/deep links like `wa.me/...` or `whatsapp://send?...`)
 - Dynamic redirects with click recording
 - **QR code generator that works independently** (any text/URL, no short link required)
 - Download QR codes as PNG or SVG
