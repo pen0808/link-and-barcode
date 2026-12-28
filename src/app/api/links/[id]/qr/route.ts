@@ -1,21 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
-import { prisma } from "@/lib/prisma";
+import { corsHeaders, corsJson, corsOptions } from "@/lib/cors";
+import { prisma, withPrismaRetry } from "@/lib/prisma";
 import { getBaseUrl } from "@/lib/url";
+import { getOwnerId } from "@/lib/workspace";
 
 type Context = { params: Promise<{ id: string }> };
-const corsHeaders: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
-function json(body: unknown, init?: ResponseInit) {
-  const res = NextResponse.json(body, init);
-  for (const [k, v] of Object.entries(corsHeaders)) res.headers.set(k, v);
-  return res;
-}
+
 export async function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: corsHeaders });
+  return corsOptions();
 }
 
 function isHexColor(value: string) {
@@ -24,22 +17,27 @@ function isHexColor(value: string) {
 
 export async function GET(request: NextRequest, { params }: Context) {
   try {
+    const ownerId = getOwnerId(request);
+    if (!ownerId) return corsJson({ error: "Link not found." }, { status: 404 });
+
     const { id } = await params;
-    const link = await prisma.link.findUnique({ where: { id }, include: { qrCode: true } });
-    if (!link) return json({ error: "Link not found." }, { status: 404 });
+    const link = await withPrismaRetry(() =>
+      prisma.link.findFirst({ where: { id, ownerId }, include: { qrCode: true } })
+    );
+    if (!link) return corsJson({ error: "Link not found." }, { status: 404 });
 
     const fg = request.nextUrl.searchParams.get("fg") || link.qrCode?.foreground || "#111111";
     const bg = request.nextUrl.searchParams.get("bg") || link.qrCode?.background || "#ffffff";
     const format = (request.nextUrl.searchParams.get("format") || "png").toLowerCase();
 
     if (!isHexColor(fg) || !isHexColor(bg)) {
-      return json({ error: "QR colors must be valid hex values like #111111." }, { status: 400 });
+      return corsJson({ error: "QR colors must be valid hex values like #111111." }, { status: 400 });
     }
     if (!["png", "svg"].includes(format)) {
-      return json({ error: "QR format must be png or svg." }, { status: 400 });
+      return corsJson({ error: "QR format must be png or svg." }, { status: 400 });
     }
     if (fg.toLowerCase() === bg.toLowerCase()) {
-      return json({ error: "Foreground and background colors must be different." }, { status: 400 });
+      return corsJson({ error: "Foreground and background colors must be different." }, { status: 400 });
     }
 
     const target = `${getBaseUrl(request)}/${link.code}?src=qr`;
@@ -52,8 +50,8 @@ export async function GET(request: NextRequest, { params }: Context) {
           ...corsHeaders,
           "Content-Type": "image/svg+xml",
           "Content-Disposition": `attachment; filename="pencoder-${link.code}.svg"`,
-          "Cache-Control": "no-store"
-        }
+          "Cache-Control": "no-store",
+        },
       });
     }
 
@@ -63,11 +61,11 @@ export async function GET(request: NextRequest, { params }: Context) {
         ...corsHeaders,
         "Content-Type": "image/png",
         "Content-Disposition": `attachment; filename="pencoder-${link.code}.png"`,
-        "Cache-Control": "no-store"
-      }
+        "Cache-Control": "no-store",
+      },
     });
   } catch (error) {
     console.error("QR generation failed:", error);
-    return json({ error: "Could not generate QR code." }, { status: 500 });
+    return corsJson({ error: "Could not generate QR code." }, { status: 500 });
   }
 }

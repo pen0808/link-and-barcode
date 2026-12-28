@@ -34,7 +34,11 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
    - `DATABASE_URL` — a hosted database connection string (SQLite files do **not** persist on Vercel). This project uses PostgreSQL (`prisma/schema.prisma`), so use Vercel Postgres, Neon, Supabase, etc.
    - `NEXT_PUBLIC_APP_URL` — your Vercel URL, e.g. `https://your-app.vercel.app` (no trailing slash)
 3. Build command: `npm run build` (npm `postinstall` runs `prisma generate`).
-4. Run `npx prisma db push` against the production database once (or use Prisma migrations).
+4. Create the tables in the production database once using the **same** `DATABASE_URL` as Vercel (e.g. `vercel env pull .env.production` first):
+   ```bash
+   npx prisma db push
+   ```
+   The API returns a specific error message (`DATABASE_URL` missing, database unreachable, auth failed, or tables missing) if this setup is incomplete.
 5. Leave `NEXT_PUBLIC_API_BASE_URL` **unset** on Vercel — server deployments call their own same-origin `/api/*` routes. That variable is only for the GitHub Pages static build.
 
 ## Deploy to GitHub Pages (QR generator + optional link backend)

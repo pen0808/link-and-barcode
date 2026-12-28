@@ -32,6 +32,7 @@ async function migrateData() {
         update: {},
         create: {
           id: link.id,
+          ownerId: link.ownerId ?? null,
           code: link.code,
           originalUrl: link.originalUrl,
           title: link.title,

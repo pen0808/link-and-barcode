@@ -2,22 +2,31 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Barcode, Check, Link2, QrCode, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, Barcode, QrCode, ShieldCheck, X } from "lucide-react";
 import {
   BARCODE_FORMATS,
   BARCODE_FORMAT_MAP,
   DEFAULT_SETTINGS,
   type BarcodeFormatId,
-  type BarcodeSettings
+  type BarcodeSettings,
 } from "./barcode-config";
 import { validateBarcodeInput } from "./barcode-validation";
-import { contrastRatio, copyToClipboard, downloadBlob, fileSlug, isValidHexColor, serializeSvg, svgDimensions, svgToPngBlob } from "./barcode-utils";
+import {
+  contrastRatio,
+  copyToClipboard,
+  downloadBlob,
+  fileSlug,
+  isValidHexColor,
+  serializeSvg,
+  svgDimensions,
+  svgToPngBlob,
+} from "./barcode-utils";
 import BarcodeFormatSelector from "./BarcodeFormatSelector";
 import BarcodeInput from "./BarcodeInput";
 import BarcodePreview from "./BarcodePreview";
 import BarcodeCustomization from "./BarcodeCustomization";
 import BarcodeDownload from "./BarcodeDownload";
-import Logo from "@/components/logo";
+import WorkspaceShell from "@/components/WorkspaceShell";
 
 type JsBarcodeFn = (svg: SVGSVGElement, text: string, options: Record<string, unknown>) => void;
 
@@ -59,9 +68,12 @@ export default function BarcodeGenerator() {
     noticeTimer.current = window.setTimeout(() => setNotice(""), 2600);
   }, []);
 
-  useEffect(() => () => {
-    if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -95,20 +107,27 @@ export default function BarcodeGenerator() {
           margin: settings.margin,
           ...(formatId === "codabar" || (formatId === "UPCE" && validation.displayText !== validation.value)
             ? { text: validation.displayText }
-            : {})
+            : {}),
         });
         if (!svg.getAttribute("viewBox")) throw new Error("The barcode renderer did not produce a valid image.");
-        if (!cancelled) { setRenderError(""); setActionError(""); }
+        if (!cancelled) {
+          setRenderError("");
+          setActionError("");
+        }
       } catch (err) {
         if (!cancelled) {
           svg.replaceChildren();
-          setRenderError(err instanceof Error ? err.message : "Could not generate this barcode. Check the input and format rules.");
+          setRenderError(
+            err instanceof Error ? err.message : "Could not generate this barcode. Check the input and format rules."
+          );
         }
       } finally {
         if (!cancelled) setBusy(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [validation, format.jsBarcodeFormat, formatId, settings, contrastOk]);
 
   function exportDimensions() {
@@ -129,8 +148,10 @@ export default function BarcodeGenerator() {
     }
     try {
       const markup = serializeSvg(svg, size.width, size.height);
-      downloadBlob(new Blob([markup], { type: "image/svg+xml;charset=utf-8" }),
-        `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.svg`);
+      downloadBlob(
+        new Blob([markup], { type: "image/svg+xml;charset=utf-8" }),
+        `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.svg`
+      );
       setActionError("");
       notify("SVG downloaded.");
     } catch {
@@ -180,75 +201,131 @@ export default function BarcodeGenerator() {
     notify("Settings reset to defaults.");
   }
 
-  return <main className="min-h-screen">
-    <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
-      <Link href="/" aria-label="pencoder home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></Link>
-      <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-neutral-400">Workspace</p>
-      <nav className="space-y-1">
-        <Link href="/" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-neutral-500 hover:bg-neutral-50"><Link2 size={17}/> My links</Link>
-        <Link href="/#qr-studio" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-neutral-500 hover:bg-neutral-50"><QrCode size={17}/> QR codes</Link>
-        <Link href="/barcode" aria-current="page" className="flex w-full items-center gap-3 rounded-xl bg-neutral-100 px-3 py-3 text-sm font-medium text-black"><Barcode size={17}/> Barcode generator</Link>
-      </nav>
-      <div className="mt-auto rounded-2xl bg-neutral-50 p-4">
-        <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-white shadow-sm"><ShieldCheck size={16}/></div>
-        <p className="text-sm font-semibold">Private by design.</p>
-        <p className="mt-1 text-xs leading-5 text-neutral-500">Barcode data stays in your browser — nothing is uploaded or stored.</p>
+  return (
+    <WorkspaceShell
+      activeSection="barcode"
+      breadcrumb="Barcode generator"
+      title="Barcode studio"
+      statusLabel="Runs in your browser"
+      statusTone="ok"
+      notice={notice}
+      sidebarCard={
+        <div className="rounded-2xl border border-line/70 bg-neutral-50 p-4">
+          <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-white shadow-sm">
+            <ShieldCheck size={16} />
+          </div>
+          <p className="text-sm font-semibold">Private by design.</p>
+          <p className="mt-1 text-xs leading-5 text-neutral-500">
+            Barcode data stays in your browser — nothing is uploaded or stored.
+          </p>
+        </div>
+      }
+      headerAction={
+        <Link
+          href="/"
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 sm:px-4"
+        >
+          <ArrowLeft size={15} />
+          <span>Back to links</span>
+        </Link>
+      }
+    >
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError("")} aria-label="Dismiss error" className="p-1">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+        <div className="rounded-2xl border border-line bg-white p-4 shadow-soft sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-neutral-500">Formats</span>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-neutral-100 sm:h-9 sm:w-9">
+              <Barcode size={17} />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums sm:mt-4 sm:text-3xl">
+            {BARCODE_FORMATS.length}
+          </p>
+          <p className="mt-1 text-[11px] text-neutral-400">Validated symbologies</p>
+        </div>
+
+        <div className="rounded-2xl border border-line bg-white p-4 shadow-soft sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-neutral-500">Processing</span>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-neutral-100 sm:h-9 sm:w-9">
+              <ShieldCheck size={17} />
+            </span>
+          </div>
+          <p className="mt-3 text-base font-semibold tracking-tight sm:mt-4 sm:text-lg">100% client-side</p>
+          <p className="mt-1 text-[11px] text-neutral-400">Zero uploads or storage</p>
+        </div>
+
+        <div className="col-span-2 rounded-2xl border border-line bg-white p-4 shadow-soft sm:col-span-1 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-neutral-500">Exports</span>
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-neutral-100 sm:h-9 sm:w-9">
+              <QrCode size={17} />
+            </span>
+          </div>
+          <p className="mt-3 text-base font-semibold tracking-tight sm:mt-4 sm:text-lg">PNG &amp; SVG</p>
+          <p className="mt-1 text-[11px] text-neutral-400">High-res print-ready files</p>
+        </div>
       </div>
-      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PC</div><div><p className="text-xs font-semibold">pencoder workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div></div>
-    </aside>
 
-    <section className="lg:pl-[244px]">
-      <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-line bg-white/90 px-5 backdrop-blur md:px-9">
-        <div><p className="text-xs text-neutral-400">Workspace / <span className="text-neutral-700">Barcode generator</span></p><h1 className="mt-1 text-lg font-semibold">Barcode studio</h1></div>
-        <div className="flex items-center gap-2">
-          <span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/> Runs in your browser</span>
-          <Link href="/" className="flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"><ArrowLeft size={15}/> Back to links</Link>
-        </div>
-      </header>
-
-      <div className="mx-auto max-w-[1440px] space-y-7 p-5 md:p-9">
-        {actionError && <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{actionError}</span><button onClick={() => setActionError("")} aria-label="Dismiss error"><X size={16}/></button></div>}
-        {notice && <div className="fixed right-5 top-20 z-50 flex items-center gap-2 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl"><Check size={16}/>{notice}</div>}
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-line bg-white p-5 shadow-soft"><div className="flex items-center justify-between"><span className="text-xs font-medium text-neutral-500">Formats supported</span><span className="grid h-9 w-9 place-items-center rounded-xl bg-neutral-100"><Barcode size={18}/></span></div><p className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">{BARCODE_FORMATS.length}</p><p className="mt-1 text-[11px] text-neutral-400">Linear symbologies with validation</p></div>
-          <div className="rounded-2xl border border-line bg-white p-5 shadow-soft"><div className="flex items-center justify-between"><span className="text-xs font-medium text-neutral-500">Processing</span><span className="grid h-9 w-9 place-items-center rounded-xl bg-neutral-100"><ShieldCheck size={18}/></span></div><p className="mt-4 text-lg font-semibold tracking-tight">100% client-side</p><p className="mt-1 text-[11px] text-neutral-400">No uploads, API keys or database writes</p></div>
-          <div className="rounded-2xl border border-line bg-white p-5 shadow-soft"><div className="flex items-center justify-between"><span className="text-xs font-medium text-neutral-500">Exports</span><span className="grid h-9 w-9 place-items-center rounded-xl bg-neutral-100"><QrCode size={18}/></span></div><p className="mt-4 text-lg font-semibold tracking-tight">PNG &amp; SVG</p><p className="mt-1 text-[11px] text-neutral-400">High-resolution, print-ready output</p></div>
-        </div>
-
-        <div className="grid gap-6 xl:grid-cols-[1.15fr_.85fr]">
-          <div className="space-y-6">
-            <div className="rounded-2xl border border-line bg-white p-5 shadow-soft md:p-7">
-              <div className="mb-5"><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Barcode size={14}/> BARCODE BUILDER</div><h2 className="text-xl font-semibold tracking-tight">Create a barcode</h2><p className="mt-1 text-sm text-neutral-500">Choose a format, enter your data and preview it live.</p></div>
-              <div className="space-y-5">
-                <BarcodeFormatSelector value={formatId} onChange={setFormatId} />
-                <BarcodeInput format={format} value={data} validation={validation} onChange={setData} />
-              </div>
+      {/* Mobile/tablet order: Builder -> Preview & Actions -> Customization. Desktop: left Builder + Customization, right sticky Preview & Actions. */}
+      <div className="grid gap-5 lg:grid-cols-[1.12fr_.88fr] lg:items-start lg:gap-6">
+        <div className="rounded-2xl border border-line bg-white p-4 shadow-soft sm:p-6 md:p-7 lg:col-start-1 lg:row-start-1">
+          <div className="mb-5">
+            <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500">
+              <Barcode size={14} /> BARCODE BUILDER
             </div>
-            <BarcodeCustomization formatId={formatId} settings={settings} contrast={contrast} onChange={setSettings} onReset={resetSettings} />
+            <h2 className="text-xl font-semibold tracking-tight">Create a barcode</h2>
+            <p className="mt-1 text-sm text-neutral-500">Choose a format, enter your data and preview it live.</p>
           </div>
-
-          <div className="space-y-6">
-            <BarcodePreview svgRef={svgRef} format={format} validation={validation} renderError={activeError} outputWidth={settings.outputWidth} />
-            <BarcodeDownload
-              canGenerate={hasBarcode}
-              hasBarcode={hasBarcode}
-              hasData={validation.valid}
-              busy={busy}
-              onGenerate={() => {
-                if (hasBarcode) notify(`${format.label} barcode is ready.`);
-                else setActionError(activeError || "Enter valid barcode data first.");
-              }}
-              onDownloadPng={() => void downloadPng()}
-              onDownloadSvg={downloadSvg}
-              onCopy={() => void copyData()}
-              copied={copied}
-            />
+          <div className="space-y-5">
+            <BarcodeFormatSelector value={formatId} onChange={setFormatId} />
+            <BarcodeInput format={format} value={data} validation={validation} onChange={setData} />
           </div>
         </div>
 
-        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencoder. Make every link count.</span><span>Short links &middot; QR codes &middot; Barcodes &middot; Analytics</span></footer>
+        <div className="space-y-5 lg:sticky lg:top-[96px] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:space-y-6">
+          <BarcodePreview
+            svgRef={svgRef}
+            format={format}
+            validation={validation}
+            renderError={activeError}
+            outputWidth={settings.outputWidth}
+          />
+          <BarcodeDownload
+            canGenerate={hasBarcode}
+            hasBarcode={hasBarcode}
+            hasData={validation.valid}
+            busy={busy}
+            onGenerate={() => {
+              if (hasBarcode) notify(`${format.label} barcode is ready.`);
+              else setActionError(activeError || "Enter valid barcode data first.");
+            }}
+            onDownloadPng={() => void downloadPng()}
+            onDownloadSvg={downloadSvg}
+            onCopy={() => void copyData()}
+            copied={copied}
+          />
+        </div>
+
+        <div className="lg:col-start-1 lg:row-start-2">
+          <BarcodeCustomization
+            formatId={formatId}
+            settings={settings}
+            contrast={contrast}
+            onChange={setSettings}
+            onReset={resetSettings}
+          />
+        </div>
       </div>
-    </section>
-  </main>;
+    </WorkspaceShell>
+  );
 }

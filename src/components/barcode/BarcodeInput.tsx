@@ -16,7 +16,7 @@ export default function BarcodeInput({ format, value, validation, onChange }: Pr
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-line bg-neutral-50 p-4">
+      <div className="rounded-xl border border-line bg-neutral-50 p-3.5 sm:p-4">
         <p className="text-xs font-semibold text-neutral-800">{format.label}</p>
         <p className="mt-1 text-xs leading-5 text-neutral-500">{format.description}</p>
         <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-4 text-neutral-500"><Info size={13} className="mt-0.5 shrink-0" /><span>{format.requirements}</span></p>
@@ -38,7 +38,7 @@ export default function BarcodeInput({ format, value, validation, onChange }: Pr
           placeholder={format.placeholder}
           aria-invalid={showError}
           aria-describedby="barcode-validation-message"
-          className={`w-full rounded-xl border bg-neutral-50 px-4 py-3.5 font-mono text-sm outline-none transition focus:bg-white ${
+          className={`w-full rounded-xl border bg-neutral-50 px-4 py-3 font-mono text-base outline-none transition focus:bg-white sm:py-3.5 sm:text-sm ${
             showError ? "border-red-300 focus:border-red-500" : "border-line focus:border-neutral-500"
           }`}
         />

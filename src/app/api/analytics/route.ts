@@ -1,43 +1,55 @@
-﻿import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { NextRequest } from "next/server";
+import { corsJson, corsOptions } from "@/lib/cors";
+import { describePrismaError, prisma, withPrismaRetry } from "@/lib/prisma";
+import { buildSevenDayChart, getOwnerId } from "@/lib/workspace";
 
-const corsHeaders: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
-function json(body: unknown, init?: ResponseInit) {
-  const res = NextResponse.json(body, init);
-  for (const [k, v] of Object.entries(corsHeaders)) res.headers.set(k, v);
-  return res;
-}
 export async function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers: corsHeaders });
+  return corsOptions();
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const [links, totalClicks, recentClicks, daily] = await Promise.all([
-      prisma.link.count(),
-      prisma.click.count(),
-      prisma.click.findMany({ orderBy: { clickedAt: "desc" }, take: 8, include: { link: { select: { code: true, title: true } } } }),
-      prisma.click.findMany({ where: { clickedAt: { gte: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000) } }, select: { clickedAt: true } })
-    ]);
-    const chart = Array.from({ length: 7 }, (_, index) => {
-      const date = new Date();
-      date.setHours(0, 0, 0, 0);
-      date.setDate(date.getDate() - (6 - index));
-      const key = date.toISOString().slice(0, 10);
-      return {
-        date: date.toLocaleDateString("en-US", { weekday: "short" }),
-        clicks: daily.filter((c: { clickedAt: Date }) => c.clickedAt.toISOString().slice(0, 10) === key).length
-      };
-    });
-    return json({ links, totalClicks, recentClicks, chart });
+    const ownerId = getOwnerId(request);
+    if (!ownerId) {
+      return corsJson({
+        links: 0,
+        totalClicks: 0,
+        recentClicks: [],
+        chart: buildSevenDayChart([]),
+      });
+    }
+
+    const [links, totalClicks, recentClicks, daily] = await withPrismaRetry(() =>
+      Promise.all([
+        prisma.link.count({ where: { ownerId } }),
+        prisma.click.count({ where: { link: { ownerId } } }),
+        prisma.click.findMany({
+          where: { link: { ownerId } },
+          orderBy: { clickedAt: "desc" },
+          take: 8,
+          include: { link: { select: { code: true, title: true } } },
+        }),
+        prisma.click.findMany({
+          where: {
+            link: { ownerId },
+            clickedAt: { gte: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000) },
+          },
+          select: { clickedAt: true },
+        }),
+      ])
+    );
+
+    return corsJson({ links, totalClicks, recentClicks, chart: buildSevenDayChart(daily) });
   } catch (error) {
     console.error("Analytics GET failed:", error);
-    return json(
-      { links: 0, totalClicks: 0, recentClicks: [], chart: [], error: "Could not load analytics. Check your database connection." },
+    return corsJson(
+      {
+        links: 0,
+        totalClicks: 0,
+        recentClicks: [],
+        chart: [],
+        error: describePrismaError(error, "Could not load analytics."),
+      },
       { status: 500 }
     );
   }

@@ -18,6 +18,7 @@ export default function BarcodeFormatSelector({ value, onChange }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -30,6 +31,10 @@ export default function BarcodeFormatSelector({ value, onChange }: Props) {
   useEffect(() => {
     setActiveIndex(Math.max(0, filtered.findIndex((f) => f.id === value)));
   }, [filtered, value]);
+
+  useEffect(() => {
+    if (open) optionRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -112,10 +117,10 @@ export default function BarcodeFormatSelector({ value, onChange }: Props) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search 18 formats..."
-              className="min-w-0 flex-1 text-sm outline-none placeholder:text-neutral-400"
+              className="min-w-0 flex-1 text-base outline-none placeholder:text-neutral-400 sm:text-sm"
             />
           </div>
-          <div id="barcode-format-listbox" role="listbox" aria-labelledby="barcode-format-label" className="max-h-72 overflow-y-auto p-2">
+          <div id="barcode-format-listbox" role="listbox" aria-labelledby="barcode-format-label" className="max-h-[55vh] overflow-y-auto p-2 sm:max-h-72">
             {groups.length === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-neutral-400">No formats match &ldquo;{query}&rdquo;.</p>
             ) : groups.map((group) => (
@@ -128,6 +133,7 @@ export default function BarcodeFormatSelector({ value, onChange }: Props) {
                   return (
                     <button
                       key={format.id}
+                      ref={(el) => { optionRefs.current[index] = el; }}
                       type="button"
                       role="option"
                       aria-selected={isSelected}

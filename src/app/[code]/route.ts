@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { prisma, withPrismaRetry } from "@/lib/prisma";
 import { getDevice } from "@/lib/url";
 
 type Context = { params: Promise<{ code: string }> };
 
 export async function GET(request: NextRequest, { params }: Context) {
   const { code } = await params;
-  const link = await prisma.link.findUnique({ where: { code } });
+  const link = await withPrismaRetry(() => prisma.link.findUnique({ where: { code } }));
 
   if (!link || !link.isActive || (link.expiresAt && link.expiresAt <= new Date())) {
     return new NextResponse("This pencoder link is unavailable or has expired.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest, { params }: Context) {
   try {
     const userAgent = request.headers.get("user-agent") || "";
     const source = request.nextUrl.searchParams.get("src") === "qr" ? "qr" : "link";
-    await prisma.click.create({
+    await withPrismaRetry(() => prisma.click.create({
       data: {
         linkId: link.id,
         referrer: request.headers.get("referer"),
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, { params }: Context) {
         device: getDevice(userAgent),
         source
       }
-    });
+    }), 2);
   } catch (error) {
     console.error("Click tracking failed:", error);
   }

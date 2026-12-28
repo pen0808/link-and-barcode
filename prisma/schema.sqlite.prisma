@@ -11,6 +11,7 @@ datasource db {
 
 model Link {
   id          String   @id @default(cuid())
+  ownerId     String?
   code        String   @unique
   originalUrl String
   title       String?
@@ -21,6 +22,7 @@ model Link {
   clicks      Click[]
   qrCode      QRCode?
   @@index([createdAt])
+  @@index([ownerId, createdAt])
 }
 
 model Click {

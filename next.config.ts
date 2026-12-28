@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   basePath,
   assetPrefix: basePath || undefined,
   images: { unoptimized: true },
+  serverExternalPackages: ["@prisma/client"],
   trailingSlash: isGhPages,
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
