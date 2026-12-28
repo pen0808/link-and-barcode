@@ -29,7 +29,7 @@ export default function Logo({ className = "" }: { className?: string }) {
   return (
     <span className={`inline-flex items-center gap-3 ${className}`}>
       <BrandMark size={36} />
-      <span>pencode</span>
+      <span>pencoder</span>
     </span>
   );
 }

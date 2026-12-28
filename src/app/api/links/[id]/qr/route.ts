@@ -51,7 +51,7 @@ export async function GET(request: NextRequest, { params }: Context) {
         headers: {
           ...corsHeaders,
           "Content-Type": "image/svg+xml",
-          "Content-Disposition": `attachment; filename="pencode-${link.code}.svg"`,
+          "Content-Disposition": `attachment; filename="pencoder-${link.code}.svg"`,
           "Cache-Control": "no-store"
         }
       });
@@ -62,7 +62,7 @@ export async function GET(request: NextRequest, { params }: Context) {
       headers: {
         ...corsHeaders,
         "Content-Type": "image/png",
-        "Content-Disposition": `attachment; filename="pencode-${link.code}.png"`,
+        "Content-Disposition": `attachment; filename="pencoder-${link.code}.png"`,
         "Cache-Control": "no-store"
       }
     });

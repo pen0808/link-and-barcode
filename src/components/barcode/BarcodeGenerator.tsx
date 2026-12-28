@@ -130,7 +130,7 @@ export default function BarcodeGenerator() {
     try {
       const markup = serializeSvg(svg, size.width, size.height);
       downloadBlob(new Blob([markup], { type: "image/svg+xml;charset=utf-8" }),
-        `pencode-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.svg`);
+        `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.svg`);
       setActionError("");
       notify("SVG downloaded.");
     } catch {
@@ -151,7 +151,7 @@ export default function BarcodeGenerator() {
       const pngHeight = size.height * 3;
       const markup = serializeSvg(svg, pngWidth, pngHeight);
       const blob = await svgToPngBlob(markup, pngWidth, pngHeight, settings.background);
-      downloadBlob(blob, `pencode-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.png`);
+      downloadBlob(blob, `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.png`);
       setActionError("");
       notify("High-resolution PNG downloaded.");
     } catch (err) {
@@ -182,7 +182,7 @@ export default function BarcodeGenerator() {
 
   return <main className="min-h-screen">
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
-      <Link href="/" aria-label="pencode home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></Link>
+      <Link href="/" aria-label="pencoder home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></Link>
       <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-neutral-400">Workspace</p>
       <nav className="space-y-1">
         <Link href="/" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-neutral-500 hover:bg-neutral-50"><Link2 size={17}/> My links</Link>
@@ -194,7 +194,7 @@ export default function BarcodeGenerator() {
         <p className="text-sm font-semibold">Private by design.</p>
         <p className="mt-1 text-xs leading-5 text-neutral-500">Barcode data stays in your browser — nothing is uploaded or stored.</p>
       </div>
-      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PE</div><div><p className="text-xs font-semibold">pencode workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div></div>
+      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PC</div><div><p className="text-xs font-semibold">pencoder workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div></div>
     </aside>
 
     <section className="lg:pl-[244px]">
@@ -247,7 +247,7 @@ export default function BarcodeGenerator() {
           </div>
         </div>
 
-        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencode. Make every link count.</span><span>Short links &middot; QR codes &middot; Barcodes &middot; Analytics</span></footer>
+        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencoder. Make every link count.</span><span>Short links &middot; QR codes &middot; Barcodes &middot; Analytics</span></footer>
       </div>
     </section>
   </main>;

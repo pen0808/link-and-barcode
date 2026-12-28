@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "name": "pencode",
+  "name": "pencoder",
   "version": "1.0.0",
   "private": true,
   "scripts": {

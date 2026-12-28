@@ -1,4 +1,4 @@
-﻿# pencode
+﻿# pencoder
 
 A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and SQLite/PostgreSQL.
 
@@ -31,10 +31,11 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
 
 1. Push this repo to GitHub and import it in [Vercel](https://vercel.com/new).
 2. Set environment variables in Vercel:
-   - `DATABASE_URL` — a hosted database connection string (SQLite files do **not** persist on Vercel). Use a hosted Postgres (Vercel Postgres / Neon / Supabase) or Turso/libSQL. For Postgres, also change `provider = "sqlite"` to `provider = "postgresql"` in `prisma/schema.prisma`.
+   - `DATABASE_URL` — a hosted database connection string (SQLite files do **not** persist on Vercel). This project uses PostgreSQL (`prisma/schema.prisma`), so use Vercel Postgres, Neon, Supabase, etc.
    - `NEXT_PUBLIC_APP_URL` — your Vercel URL, e.g. `https://your-app.vercel.app` (no trailing slash)
-3. Build command: `npm run build` (runs `prisma generate && next build`).
+3. Build command: `npm run build` (npm `postinstall` runs `prisma generate`).
 4. Run `npx prisma db push` against the production database once (or use Prisma migrations).
+5. Leave `NEXT_PUBLIC_API_BASE_URL` **unset** on Vercel — server deployments call their own same-origin `/api/*` routes. That variable is only for the GitHub Pages static build.
 
 ## Deploy to GitHub Pages (QR generator + optional link backend)
 

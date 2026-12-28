@@ -78,7 +78,7 @@ export const BARCODE_FORMATS: BarcodeFormatConfig[] = [
     id: "CODE128B", label: "CODE128B", category: "CODE128", jsBarcodeFormat: "CODE128B",
     description: "CODE128 Code Set B for mixed-case text, digits and punctuation. The most common CODE128 subset for general use.",
     requirements: "1–80 printable ASCII characters (0x20–0x7E), including lowercase letters.",
-    example: "pencode-QR-9", placeholder: "e.g. pencode-QR-9", inputMode: "text",
+    example: "pencoder-QR-9", placeholder: "e.g. pencoder-QR-9", inputMode: "text",
     minLength: 1, maxLength: 80, checksum: "none", supportsTextAlign: true
   },
   {

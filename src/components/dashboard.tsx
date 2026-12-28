@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BarChart3, Barcode, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import QRCode from "qrcode";
@@ -18,7 +19,10 @@ function isExpired(expiresAt: string | null) {
   return !!expiresAt && new Date(expiresAt).getTime() <= Date.now();
 }
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
+// Only static exports (GitHub Pages) need an explicit backend URL.
+// On Vercel / any server deployment the API lives on the same origin.
+const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_STATIC_EXPORT === "true";
+const API_BASE = IS_STATIC_EXPORT ? (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "") : "";
 const api = (path: string) => `${API_BASE}${path}`;
 
 async function apiError(response: Response, fallback: string, body = "") {
@@ -33,7 +37,9 @@ async function apiError(response: Response, fallback: string, body = "") {
     ? " The deployment may be protected or blocked."
     : response.status === 404
       ? ` Check that ${api("/api/links")} is reachable on this host.`
-      : "";
+      : response.status >= 500
+        ? " Check DATABASE_URL and create the tables with `npx prisma db push`."
+        : "";
   return `${fallback} (HTTP ${response.status}).${hint}`;
 }
 
@@ -64,35 +70,57 @@ export default function Dashboard() {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    try {
+    const load = async () => {
       const [linksRes, analyticsRes] = await Promise.all([fetch(api("/api/links"), { cache: "no-store" }), fetch(api("/api/analytics"), { cache: "no-store" })]);
       const contentType = linksRes.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        if (linksRes.status === 401 || linksRes.status === 403 || linksRes.status >= 500) {
-          throw new Error(await apiError(linksRes, "Could not load links."));
+      if (!linksRes.ok || !contentType.includes("application/json")) {
+        // Only a static export can legitimately have no API routes (e.g. GitHub Pages).
+        if (IS_STATIC_EXPORT && linksRes.status === 404 && !contentType.includes("application/json")) {
+          throw new Error("NO_BACKEND");
         }
-        throw new Error("NO_BACKEND");
+        throw new Error(await apiError(linksRes, "Could not load links."));
       }
       const linksJson = await linksRes.json();
       const analyticsJson = await analyticsRes.json().catch(() => ({}));
-      if (!linksRes.ok) throw new Error(linksJson.error || await apiError(linksRes, "Could not load links."));
-      setLinks(Array.isArray(linksJson) ? linksJson : []);
-      setAnalytics({
-        links: Number(analyticsJson.links || 0),
-        totalClicks: Number(analyticsJson.totalClicks || 0),
-        chart: Array.isArray(analyticsJson.chart) ? analyticsJson.chart : []
-      });
+      return {
+        links: Array.isArray(linksJson) ? linksJson : [],
+        analytics: {
+          links: Number(analyticsJson.links || 0),
+          totalClicks: Number(analyticsJson.totalClicks || 0),
+          chart: Array.isArray(analyticsJson.chart) ? analyticsJson.chart : []
+        }
+      };
+    };
+    try {
+      let data;
+      try {
+        data = await load();
+      } catch (firstError) {
+        const msg = firstError instanceof Error ? firstError.message : "";
+        // Serverless DB cold starts can fail once; retry transient errors automatically.
+        const retryable = !IS_STATIC_EXPORT && msg !== "NO_BACKEND" && !/HTTP (401|403|404)/.test(msg);
+        if (!retryable) throw firstError;
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        data = await load();
+      }
+      setLinks(data.links);
+      setAnalytics(data.analytics);
       setBackendAvailable(true);
       setError("");
     } catch (e) {
-      // On static hosts (e.g. GitHub Pages) there is no backend - keep QR working.
-      setBackendAvailable(false);
+      const msg = e instanceof Error ? e.message : "";
+      // Static host without a backend: keep QR-only mode and suppress the scary error.
+      if (IS_STATIC_EXPORT && msg === "NO_BACKEND") {
+        setBackendAvailable(false);
+        setError("");
+      } else {
+        // On a server deployment the backend exists but failed - show the real cause
+        // instead of the misleading "QR-only / GitHub Pages" banner.
+        setBackendAvailable(true);
+        setError(msg || "Could not reach the link service.");
+      }
       setLinks([]);
       setAnalytics({ links: 0, totalClicks: 0, chart: [] });
-      const msg = e instanceof Error ? e.message : "";
-      // Don't show a scary error when we're simply running without a backend (static/GitHub Pages).
-      if (msg && msg !== "NO_BACKEND") setError(msg);
-      else setError("");
     } finally {
       setLoading(false);
     }
@@ -176,7 +204,7 @@ export default function Dashboard() {
   }
 
   function downloadQr(format: "png" | "svg") {
-    const name = `pencode-qr.${format}`;
+    const name = `pencoder-qr.${format}`;
     const blob = format === "svg"
       ? new Blob([qrSvg], { type: "image/svg+xml" })
       : dataUrlToBlob(qrDataUrl);
@@ -272,7 +300,7 @@ export default function Dashboard() {
   const maxChart = Math.max(1, ...analytics.chart.map((x) => x.clicks));
   return <main className="min-h-screen">
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
-      <a href="./" aria-label="pencode home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></a>
+      <a href="./" aria-label="pencoder home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></a>
       <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-neutral-400">Workspace</p>
       <nav className="space-y-1">
         <button onClick={() => setTab("links")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${tab === "links" ? "bg-neutral-100 text-black" : "text-neutral-500 hover:bg-neutral-50"}`}><Link2 size={17}/> My links</button>
@@ -284,18 +312,18 @@ export default function Dashboard() {
         <p className="text-sm font-semibold">Make every link count.</p>
         <p className="mt-1 text-xs leading-5 text-neutral-500">Create short links and track engagement in one place.</p>
       </div>
-      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PE</div><div><p className="text-xs font-semibold">pencode workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div><MoreHorizontal className="ml-auto text-neutral-400" size={18}/></div>
+      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PC</div><div><p className="text-xs font-semibold">pencoder workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div><MoreHorizontal className="ml-auto text-neutral-400" size={18}/></div>
     </aside>
 
     <section className="lg:pl-[244px]">
       <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-line bg-white/90 px-5 backdrop-blur md:px-9">
         <div><p className="text-xs text-neutral-400">Workspace / <span className="text-neutral-700">{tab === "links" ? "My links" : "Analytics"}</span></p><h1 className="mt-1 text-lg font-semibold">{tab === "links" ? "Link management" : "Performance overview"}</h1></div>
-        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className={`h-1.5 w-1.5 rounded-full ${backendAvailable ? "bg-emerald-500" : "bg-amber-500"}`}/> {backendAvailable ? "Link service ready" : "QR-only mode (no link server)"}</span><Link href="/barcode" className="flex items-center gap-2 rounded-xl border border-line px-3 py-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 lg:hidden"><Barcode size={15}/> Barcodes</Link><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
+        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className={`h-1.5 w-1.5 rounded-full ${backendAvailable && !error ? "bg-emerald-500" : "bg-amber-500"}`}/> {!backendAvailable ? "QR-only mode (no link server)" : error ? "Link service unavailable" : "Link service ready"}</span><Link href="/barcode" className="flex items-center gap-2 rounded-xl border border-line px-3 py-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 lg:hidden"><Barcode size={15}/> Barcodes</Link><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
       </header>
 
       <div className="mx-auto max-w-[1440px] space-y-7 p-5 md:p-9">
         {!backendAvailable && <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"><strong>QR codes work here.</strong> Link shortening needs the app running on a server (like Vercel) with a database. On GitHub Pages you can still create and download QR codes, but short links/analytics won&apos;t be saved.</div>}
-        {error && <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><X size={16}/></button></div>}
+        {error && <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{error}</span><div className="flex shrink-0 items-center gap-2"><button onClick={() => void refresh()} className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-semibold hover:bg-red-100">Retry</button><button onClick={() => setError("")} aria-label="Dismiss error"><X size={16}/></button></div></div>}
         {notice && <div className="fixed right-5 top-20 z-50 flex items-center gap-2 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl"><Check size={16}/>{notice}</div>}
 
         <div className="grid gap-4 sm:grid-cols-3">
@@ -329,7 +357,7 @@ export default function Dashboard() {
               </div>
             </form>
             <div className="mt-5 flex min-h-[188px] flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-center">
-              {hasQr ? <><img src={qrDataUrl} alt="Generated QR code preview" className="h-36 w-36 mix-blend-multiply"/><p className="mt-2 max-w-full truncate text-xs font-semibold">{effectiveQrText}</p><p className="mt-1 text-[11px] text-neutral-400">{qrSource === "link" ? "Using a short link" : "Using custom content"}</p></> : <><div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm"><QrCode size={27}/></div><p className="text-sm font-medium">Your QR preview appears here</p><p className="mt-1 text-xs text-neutral-400">Enter any text/URL above, or pick a short link from your list.</p></>}
+              {hasQr ? <><Image src={qrDataUrl} alt="Generated QR code preview" width={144} height={144} unoptimized className="h-36 w-36 mix-blend-multiply"/><p className="mt-2 max-w-full truncate text-xs font-semibold">{effectiveQrText}</p><p className="mt-1 text-[11px] text-neutral-400">{qrSource === "link" ? "Using a short link" : "Using custom content"}</p></> : <><div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-white shadow-sm"><QrCode size={27}/></div><p className="text-sm font-medium">Your QR preview appears here</p><p className="mt-1 text-xs text-neutral-400">Enter any text/URL above, or pick a short link from your list.</p></>}
             </div>
             {hasQr && <div className="mt-4 space-y-3"><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Foreground</label><input type="color" value={qrFg} onChange={e => setQrFg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="flex items-center justify-between"><label className="text-xs text-neutral-500">Background</label><input type="color" value={qrBg} onChange={e => setQrBg(e.target.value)} className="h-7 w-10 cursor-pointer border-0 bg-transparent"/></div><div className="grid grid-cols-2 gap-2"><button onClick={() => downloadQr("png")} className="rounded-lg bg-ink px-3 py-2.5 text-center text-xs font-semibold text-white">Download PNG</button><button onClick={() => downloadQr("svg")} className="rounded-lg border border-line px-3 py-2.5 text-center text-xs font-semibold">Download SVG</button></div></div>}
             {!hasQr && <div className="mt-4 flex items-center gap-2 text-xs text-neutral-400"><Settings2 size={14}/> Colors and downloads unlock after you generate a QR code.</div>}
@@ -348,7 +376,7 @@ export default function Dashboard() {
             })}</tbody></table></div>}
           <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[11px] text-neutral-400"><span>Showing {filtered.length} of {links.length} links</span><button onClick={() => void refresh()} className="font-medium text-neutral-600 hover:text-black">Refresh data</button></div>
         </div>
-        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencode. Make every link count.</span><span>Short links &middot; Dynamic QR codes &middot; Analytics</span></footer>
+        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencoder. Make every link count.</span><span>Short links &middot; Dynamic QR codes &middot; Analytics</span></footer>
       </div>
     </section>
   </main>;
