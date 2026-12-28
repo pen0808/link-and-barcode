@@ -9,7 +9,7 @@ export async function GET(request: NextRequest, { params }: Context) {
   const link = await prisma.link.findUnique({ where: { code } });
 
   if (!link || !link.isActive || (link.expiresAt && link.expiresAt <= new Date())) {
-    return new NextResponse("This LinkForge link is unavailable or has expired.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    return new NextResponse("This pencode link is unavailable or has expired.", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
 
   // Record the click, but never block the redirect if analytics writes fail.

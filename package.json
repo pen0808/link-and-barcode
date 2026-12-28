@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "name": "linkforge",
+  "name": "pencode",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",
+    "@types/jsbarcode": "^3.11.4",
+    "jsbarcode": "^3.12.3",
     "lucide-react": "^0.468.0",
     "nanoid": "^5.0.9",
     "next": "^15.2.0",

@@ -1,4 +1,4 @@
-﻿# LinkForge
+﻿# pencode
 
 A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and SQLite/PostgreSQL.
 
@@ -8,6 +8,8 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
 - **QR code generator that works independently** (any text/URL, no short link required)
 - Download QR codes as PNG or SVG
 - Customize QR foreground/background colours
+- **Multi-format barcode generator** (`/barcode`, 100% client-side via JsBarcode): CODE128/128A/128B/128C, EAN-13, EAN-8, UPC-A, UPC-E, CODE39, ITF, ITF-14, MSI/MSI10/MSI11/MSI1010/MSI1110, Pharmacode and Codabar
+- Format-specific validation, automatically explained check digits, live preview, styling controls, and high-resolution PNG / scalable SVG downloads
 - Edit destinations, pause/activate, expire and delete links
 - Search links and view click counts
 - Basic seven-day click chart
@@ -18,6 +20,7 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
 | Feature | Vercel (server) | GitHub Pages (static) |
 |---|---|---|
 | QR code generator (any text/URL) | ✅ | ✅ (runs in the browser) |
+| Barcode generator (18 linear formats) | ✅ | ✅ (runs in the browser) |
 | Shorten links / redirects / analytics | ✅ | ✅ *when connected to a Vercel backend* |
 
 - **GitHub Pages** can only host static files, so it cannot run the link-shortening API or database by itself. The QR generator is fully client-side and works there.

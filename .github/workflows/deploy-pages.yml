@@ -42,7 +42,7 @@ jobs:
           # Point to your Vercel deployment so link shortening works from GitHub Pages too.
           # Set this repo variable in GitHub: Settings > Secrets and variables > Actions > Variables
           # Example: https://your-app.vercel.app
-          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL }}
+          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL || 'https://link-and-barcode.vercel.app' }}
           NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL }}
 
       - name: Add .nojekyll

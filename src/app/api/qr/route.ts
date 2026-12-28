@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       return new NextResponse(svg, {
         headers: {
           "Content-Type": "image/svg+xml",
-          "Content-Disposition": `${disposition}; filename="linkforge-qr.svg"`,
+          "Content-Disposition": `${disposition}; filename="pencode-qr.svg"`,
           "Cache-Control": "no-store"
         }
       });
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
     return new NextResponse(new Uint8Array(png), {
       headers: {
         "Content-Type": "image/png",
-        "Content-Disposition": `${disposition}; filename="linkforge-qr.png"`,
+        "Content-Disposition": `${disposition}; filename="pencode-qr.png"`,
         "Cache-Control": "no-store"
       }
     });

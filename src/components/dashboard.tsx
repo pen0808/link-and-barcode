@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import { BarChart3, Barcode, Check, ChevronDown, Copy, ExternalLink, Globe2, Link2, Loader2, MoreHorizontal, MousePointerClick, Plus, QrCode, Search, Settings2, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import QRCode from "qrcode";
+import Logo from "@/components/logo";
 import { normalizeUrl } from "@/lib/url";
 
 type LinkItem = {
@@ -18,6 +20,22 @@ function isExpired(expiresAt: string | null) {
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/$/, "");
 const api = (path: string) => `${API_BASE}${path}`;
+
+async function apiError(response: Response, fallback: string, body = "") {
+  const text = body || await response.text().catch(() => "");
+  try {
+    const data = JSON.parse(text);
+    if (data && typeof data.error === "string") return data.error;
+  } catch {
+    // Non-JSON response (e.g. an HTML error page from a proxy or deployment protection).
+  }
+  const hint = response.status === 401 || response.status === 403
+    ? " The deployment may be protected or blocked."
+    : response.status === 404
+      ? ` Check that ${api("/api/links")} is reachable on this host.`
+      : "";
+  return `${fallback} (HTTP ${response.status}).${hint}`;
+}
 
 export default function Dashboard() {
   const [links, setLinks] = useState<LinkItem[]>([]);
@@ -49,10 +67,15 @@ export default function Dashboard() {
     try {
       const [linksRes, analyticsRes] = await Promise.all([fetch(api("/api/links"), { cache: "no-store" }), fetch(api("/api/analytics"), { cache: "no-store" })]);
       const contentType = linksRes.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) throw new Error("NO_BACKEND");
+      if (!contentType.includes("application/json")) {
+        if (linksRes.status === 401 || linksRes.status === 403 || linksRes.status >= 500) {
+          throw new Error(await apiError(linksRes, "Could not load links."));
+        }
+        throw new Error("NO_BACKEND");
+      }
       const linksJson = await linksRes.json();
       const analyticsJson = await analyticsRes.json().catch(() => ({}));
-      if (!linksRes.ok) throw new Error(linksJson.error || "Could not load links.");
+      if (!linksRes.ok) throw new Error(linksJson.error || await apiError(linksRes, "Could not load links."));
       setLinks(Array.isArray(linksJson) ? linksJson : []);
       setAnalytics({
         links: Number(analyticsJson.links || 0),
@@ -68,7 +91,7 @@ export default function Dashboard() {
       setAnalytics({ links: 0, totalClicks: 0, chart: [] });
       const msg = e instanceof Error ? e.message : "";
       // Don't show a scary error when we're simply running without a backend (static/GitHub Pages).
-      if (msg && msg !== "NO_BACKEND" && API_BASE) setError(msg);
+      if (msg && msg !== "NO_BACKEND") setError(msg);
       else setError("");
     } finally {
       setLoading(false);
@@ -153,7 +176,7 @@ export default function Dashboard() {
   }
 
   function downloadQr(format: "png" | "svg") {
-    const name = `linkforge-qr.${format}`;
+    const name = `pencode-qr.${format}`;
     const blob = format === "svg"
       ? new Blob([qrSvg], { type: "image/svg+xml" })
       : dataUrlToBlob(qrDataUrl);
@@ -175,21 +198,30 @@ export default function Dashboard() {
   async function createLink(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    let destination: string;
+    try {
+      destination = normalizeUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Enter a valid link.");
+      return;
+    }
     setCreating(true);
     try {
       const response = await fetch(api("/api/links"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, title, customCode, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : "" })
+        body: JSON.stringify({ url: destination, title, customCode, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : "" })
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not create link.");
+      const text = await response.text();
+      let result: { id?: string; error?: string } = {};
+      try { result = JSON.parse(text); } catch { /* handled below */ }
+      if (!response.ok) throw new Error(result.error || await apiError(response, "Could not create link.", text));
       setUrl("");
       setTitle("");
       setCustomCode("");
       setExpiresAt("");
       await refresh();
-      setSelectedId(result.id);
+      setSelectedId(result.id ?? null);
       notify("Your short link is ready.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create link.");
@@ -213,7 +245,7 @@ export default function Dashboard() {
     const response = await fetch(api(`/api/links/${link.id}`), { method: "DELETE" });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      setError(result.error || "Could not delete link.");
+      setError(result.error || await apiError(response, "Could not delete link."));
       return;
     }
     if (selectedId === link.id) setSelectedId(null);
@@ -230,7 +262,7 @@ export default function Dashboard() {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      setError(result.error || "Could not update link.");
+      setError(result.error || await apiError(response, "Could not update link."));
       return;
     }
     await refresh();
@@ -240,24 +272,25 @@ export default function Dashboard() {
   const maxChart = Math.max(1, ...analytics.chart.map((x) => x.clicks));
   return <main className="min-h-screen">
     <aside className="fixed inset-y-0 left-0 z-20 hidden w-[244px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
-      <a href="./" className="mb-12 flex items-center gap-3 text-xl font-bold tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white"><Link2 size={19}/></span>linkforge</a>
+      <a href="./" aria-label="pencode home" className="mb-12 flex items-center text-xl font-bold tracking-tight"><Logo/></a>
       <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-neutral-400">Workspace</p>
       <nav className="space-y-1">
         <button onClick={() => setTab("links")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${tab === "links" ? "bg-neutral-100 text-black" : "text-neutral-500 hover:bg-neutral-50"}`}><Link2 size={17}/> My links</button>
         <button onClick={() => setTab("analytics")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${tab === "analytics" ? "bg-neutral-100 text-black" : "text-neutral-500 hover:bg-neutral-50"}`}><BarChart3 size={17}/> Analytics</button>
+        <Link href="/barcode" className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-neutral-500 hover:bg-neutral-50"><Barcode size={17}/> Barcode generator</Link>
       </nav>
       <div className="mt-auto rounded-2xl bg-neutral-50 p-4">
         <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-white shadow-sm"><Sparkles size={16}/></div>
         <p className="text-sm font-semibold">Make every link count.</p>
         <p className="mt-1 text-xs leading-5 text-neutral-500">Create short links and track engagement in one place.</p>
       </div>
-      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">LF</div><div><p className="text-xs font-semibold">LinkForge workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div><MoreHorizontal className="ml-auto text-neutral-400" size={18}/></div>
+      <div className="mt-5 flex items-center gap-3 border-t border-line pt-5"><div className="grid h-9 w-9 place-items-center rounded-full bg-neutral-200 text-xs font-bold">PE</div><div><p className="text-xs font-semibold">pencode workspace</p><p className="text-[11px] text-neutral-400">Local workspace</p></div><MoreHorizontal className="ml-auto text-neutral-400" size={18}/></div>
     </aside>
 
     <section className="lg:pl-[244px]">
       <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-line bg-white/90 px-5 backdrop-blur md:px-9">
         <div><p className="text-xs text-neutral-400">Workspace / <span className="text-neutral-700">{tab === "links" ? "My links" : "Analytics"}</span></p><h1 className="mt-1 text-lg font-semibold">{tab === "links" ? "Link management" : "Performance overview"}</h1></div>
-        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className={`h-1.5 w-1.5 rounded-full ${backendAvailable ? "bg-emerald-500" : "bg-amber-500"}`}/> {backendAvailable ? "Link service ready" : "QR-only mode (no link server)"}</span><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
+        <div className="flex items-center gap-2"><span className="hidden items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-neutral-500 sm:flex"><span className={`h-1.5 w-1.5 rounded-full ${backendAvailable ? "bg-emerald-500" : "bg-amber-500"}`}/> {backendAvailable ? "Link service ready" : "QR-only mode (no link server)"}</span><Link href="/barcode" className="flex items-center gap-2 rounded-xl border border-line px-3 py-2.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 lg:hidden"><Barcode size={15}/> Barcodes</Link><button onClick={() => document.getElementById("create-link")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white hover:bg-neutral-800"><Plus size={15}/> Create link</button></div>
       </header>
 
       <div className="mx-auto max-w-[1440px] space-y-7 p-5 md:p-9">
@@ -275,7 +308,7 @@ export default function Dashboard() {
           <div className="rounded-2xl border border-line bg-white p-5 shadow-soft md:p-7">
             <div className="mb-6 flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Sparkles size={14}/> QUICK CREATE</div><h2 className="text-xl font-semibold tracking-tight">Shorten any link</h2><p className="mt-1 text-sm text-neutral-500">Create a clean, shareable link in seconds. <span className="text-neutral-400">(Needs server hosting like Vercel.)</span></p></div><div className="hidden rounded-xl bg-neutral-100 p-3 sm:block"><Link2 size={20}/></div></div>
             <form onSubmit={createLink} className="space-y-4">
-              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Destination link <span className="text-red-500">*</span></label><input required type="text" inputMode="url" autoComplete="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://wa.me/2348012345678 or any link" className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3.5 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/></div>
+              <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Destination link <span className="text-red-500">*</span></label><input required type="text" inputMode="url" autoComplete="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://wa.me/1234567890 or any link" className="w-full rounded-xl border border-line bg-neutral-50 px-4 py-3.5 text-sm outline-none transition focus:border-neutral-500 focus:bg-white"/></div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Link title <span className="font-normal text-neutral-400">(optional)</span></label><input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Summer campaign" className="w-full rounded-xl border border-line px-4 py-3 text-sm outline-none focus:border-neutral-500"/></div>
                 <div><label className="mb-2 block text-xs font-semibold text-neutral-600">Custom back-half <span className="font-normal text-neutral-400">(optional)</span></label><div className="flex overflow-hidden rounded-xl border border-line"><span className="bg-neutral-50 px-3 py-3 text-xs text-neutral-400">{shortDomain}/</span><input value={customCode} onChange={e => setCustomCode(e.target.value)} placeholder="my-link" className="min-w-0 flex-1 px-2 py-3 text-sm outline-none"/></div></div>
@@ -315,7 +348,7 @@ export default function Dashboard() {
             })}</tbody></table></div>}
           <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[11px] text-neutral-400"><span>Showing {filtered.length} of {links.length} links</span><button onClick={() => void refresh()} className="font-medium text-neutral-600 hover:text-black">Refresh data</button></div>
         </div>
-        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} LinkForge. Make every link count.</span><span>Short links &middot; Dynamic QR codes &middot; Analytics</span></footer>
+        <footer className="flex flex-col justify-between gap-2 pb-5 text-[11px] text-neutral-400 sm:flex-row"><span>&copy; {new Date().getFullYear()} pencode. Make every link count.</span><span>Short links &middot; Dynamic QR codes &middot; Analytics</span></footer>
       </div>
     </section>
   </main>;

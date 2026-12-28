@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 64" width="250" height="64" fill="none" role="img" aria-label="pencode">
+  <rect width="64" height="64" rx="16" fill="#111111"/>
+  <path d="M16 1h32c8.284 0 15 6.716 15 15v2c0-8.284-6.716-15-15-15H16C7.716 3 1 9.716 1 18v-2C1 7.716 7.716 1 16 1Z" fill="#FFFFFF" fill-opacity=".09"/>
+  <path d="M15 16 20 11h4v42h-4.5A4.5 4.5 0 0 1 15 48.5V16Z" fill="#FFFFFF"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M20 22h17a12 12 0 0 1 0 24H20V22Zm4 8v8h13a4 4 0 0 0 0-8H24Z" fill="#FFFFFF"/>
+  <text x="82" y="44" fill="#111111" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="700" letter-spacing="-1.6">pencode</text>
+</svg>

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LinkForge — Short links, smart QR codes",
-  description: "Create short links, dynamic QR codes and track engagement with LinkForge."
+  title: "pencode — Short links, QR codes & barcodes",
+  description: "Create short links, dynamic QR codes, validated barcodes and track engagement with pencode."
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
