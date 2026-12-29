@@ -1,4 +1,4 @@
-﻿name: Deploy to GitHub Pages
+name: Deploy to GitHub Pages
 
 on:
   push:
@@ -32,8 +32,8 @@ jobs:
 
       - name: Prepare static export (remove server-only routes)
         run: |
-          # GitHub Pages is static-only; API/redirect routes require a server (use Vercel for those).
-          node -e "const fs=require('fs'); fs.rmSync('src/app/api',{recursive:true,force:true}); fs.rmSync('src/app/[code]',{recursive:true,force:true}); console.log('removed server-only routes');"
+          # GitHub Pages is static-only; API/redirect/admin routes require a server (use Vercel for those).
+          node -e "const fs=require('fs'); fs.rmSync('src/app/api',{recursive:true,force:true}); fs.rmSync('src/app/[code]',{recursive:true,force:true}); fs.rmSync('src/app/admin',{recursive:true,force:true}); console.log('removed server-only routes');"
 
       - name: Build static site
         run: npm run build

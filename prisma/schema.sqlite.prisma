@@ -36,6 +36,7 @@ model Click {
   source      String   @default("link")
   link        Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
   @@index([linkId, clickedAt])
+  @@index([clickedAt])
 }
 
 model QRCode {
@@ -45,4 +46,36 @@ model QRCode {
   background String   @default("#ffffff")
   createdAt  DateTime @default(now())
   link       Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+}
+
+model Visitor {
+  id          String   @id
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @updatedAt
+
+  @@index([firstSeenAt])
+  @@index([lastSeenAt])
+}
+
+model AnalyticsEvent {
+  id            String   @id @default(cuid())
+  eventType     String
+  createdAt     DateTime @default(now())
+  visitorId     String?
+  resourceId    String?
+  pagePath      String?
+  format        String?
+  exportFormat  String?
+  source        String?
+  optionSummary String?
+  device        String?
+  country       String?
+  dedupeKey     String?  @unique
+
+  @@index([eventType, createdAt])
+  @@index([createdAt])
+  @@index([visitorId, createdAt])
+  @@index([pagePath, createdAt])
+  @@index([format, createdAt])
+  @@index([resourceId, createdAt])
 }

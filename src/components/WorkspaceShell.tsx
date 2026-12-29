@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BarChart3, Barcode, Check, Link2, Menu, QrCode, X } from "lucide-react";
 import Logo from "@/components/logo";
+import PageViewTracker from "@/components/PageViewTracker";
 
 export type WorkspaceSection = "links" | "qr" | "analytics" | "barcode";
 
@@ -203,6 +204,7 @@ export default function WorkspaceShell({
 
   return (
     <main className="min-h-screen bg-[#fafafa]">
+      <PageViewTracker />
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[248px] border-r border-line bg-white px-5 py-6 lg:flex lg:flex-col">
         <Link href="/" aria-label="pencoder home" className="mb-10 flex items-center text-xl font-bold tracking-tight">

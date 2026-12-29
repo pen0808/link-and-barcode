@@ -2,6 +2,13 @@ import { NextRequest } from "next/server";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { corsJson, corsOptions } from "@/lib/cors";
+import {
+  attachVisitorCookie,
+  extractCountry,
+  extractDevice,
+  recordAnalyticsEvent,
+  resolveBrowserVisitor,
+} from "@/lib/analytics-events";
 import { describePrismaError, prisma, withPrismaRetry } from "@/lib/prisma";
 import { getBaseUrl, normalizeUrl } from "@/lib/url";
 import {
@@ -98,8 +105,21 @@ export async function POST(request: NextRequest) {
       })
     );
 
+    const visitor = resolveBrowserVisitor(request);
+    await recordAnalyticsEvent({
+      eventType: "short_link_created",
+      visitorId: visitor.visitorId,
+      resourceId: link.id,
+      pagePath: "/",
+      source: body.customCode?.trim() ? "custom" : "auto",
+      device: extractDevice(request),
+      country: extractCountry(request),
+      dedupeKey: `lc:${link.id}`,
+    });
+
     const response = corsJson({ ...link, shortUrl: `${getBaseUrl(request)}/${link.code}` }, { status: 201 });
     if (!existingToken) attachWorkspaceCookie(response, request, token);
+    if (visitor.isNewCookie) attachVisitorCookie(response, request, visitor.rawToken);
     return response;
   } catch (error: unknown) {
     if (error instanceof z.ZodError) {

@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
+import {
+  extractCountry,
+  extractDevice,
+  readExistingBrowserVisitorId,
+  recordAnalyticsEvent,
+} from "@/lib/analytics-events";
 import { corsHeaders, corsJson, corsOptions } from "@/lib/cors";
 import { prisma, withPrismaRetry } from "@/lib/prisma";
 import { getBaseUrl } from "@/lib/url";
@@ -42,9 +48,23 @@ export async function GET(request: NextRequest, { params }: Context) {
 
     const target = `${getBaseUrl(request)}/${link.code}?src=qr`;
     const options = { color: { dark: fg, light: bg }, margin: 2, width: 900, errorCorrectionLevel: "H" as const };
+    const optionSummary =
+      fg.toLowerCase() === "#111111" && bg.toLowerCase() === "#ffffff" ? "short-link | default-colors" : "short-link | custom-colors";
+    const visitorId = readExistingBrowserVisitorId(request);
 
     if (format === "svg") {
       const svg = await QRCode.toString(target, { ...options, type: "svg" });
+      await recordAnalyticsEvent({
+        eventType: "qr_downloaded",
+        visitorId,
+        resourceId: link.id,
+        exportFormat: "svg",
+        source: "link",
+        optionSummary,
+        device: extractDevice(request),
+        country: extractCountry(request),
+        upsertVisitor: Boolean(visitorId),
+      });
       return new NextResponse(svg, {
         headers: {
           ...corsHeaders,
@@ -56,6 +76,17 @@ export async function GET(request: NextRequest, { params }: Context) {
     }
 
     const png = await QRCode.toBuffer(target, { ...options, type: "png" });
+    await recordAnalyticsEvent({
+      eventType: "qr_downloaded",
+      visitorId,
+      resourceId: link.id,
+      exportFormat: "png",
+      source: "link",
+      optionSummary,
+      device: extractDevice(request),
+      country: extractCountry(request),
+      upsertVisitor: Boolean(visitorId),
+    });
     return new NextResponse(new Uint8Array(png), {
       headers: {
         ...corsHeaders,

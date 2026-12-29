@@ -1,5 +1,11 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
+import {
+  extractCountry,
+  extractDevice,
+  readExistingBrowserVisitorId,
+  recordAnalyticsEvent,
+} from "@/lib/analytics-events";
 
 function isHexColor(value: string) {
   return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value);
@@ -31,9 +37,22 @@ export async function GET(request: NextRequest) {
     const options = { color: { dark: fg, light: bg }, margin: 2, width: 900, errorCorrectionLevel: "H" as const };
     const download = request.nextUrl.searchParams.get("download") === "1";
     const disposition = download ? "attachment" : "inline";
+    const optionSummary =
+      fg.toLowerCase() === "#111111" && bg.toLowerCase() === "#ffffff" ? "api | default-colors" : "api | custom-colors";
+    const visitorId = readExistingBrowserVisitorId(request);
 
     if (format === "svg") {
       const svg = await QRCode.toString(text, { ...options, type: "svg" });
+      await recordAnalyticsEvent({
+        eventType: download ? "qr_downloaded" : "qr_generated",
+        visitorId,
+        exportFormat: download ? "svg" : null,
+        source: "custom",
+        optionSummary,
+        device: extractDevice(request),
+        country: extractCountry(request),
+        upsertVisitor: Boolean(visitorId),
+      });
       return new NextResponse(svg, {
         headers: {
           "Content-Type": "image/svg+xml",
@@ -44,6 +63,16 @@ export async function GET(request: NextRequest) {
     }
 
     const png = await QRCode.toBuffer(text, { ...options, type: "png" });
+    await recordAnalyticsEvent({
+      eventType: download ? "qr_downloaded" : "qr_generated",
+      visitorId,
+      exportFormat: download ? "png" : null,
+      source: "custom",
+      optionSummary,
+      device: extractDevice(request),
+      country: extractCountry(request),
+      upsertVisitor: Boolean(visitorId),
+    });
     return new NextResponse(new Uint8Array(png), {
       headers: {
         "Content-Type": "image/png",

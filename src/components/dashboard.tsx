@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -27,6 +27,7 @@ import {
 import QRCode from "qrcode";
 import ColorField from "@/components/ColorField";
 import WorkspaceShell from "@/components/WorkspaceShell";
+import { trackClientEvent } from "@/lib/track-client";
 import { normalizeUrl } from "@/lib/url";
 
 type LinkItem = {
@@ -144,6 +145,7 @@ export default function Dashboard() {
   const [backendAvailable, setBackendAvailable] = useState(true);
   const [shortDomain, setShortDomain] = useState("yourdomain.com");
   const [minExpiresAt, setMinExpiresAt] = useState("");
+  const pendingQrTrackRef = useRef<{ source: QrSource } | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -275,6 +277,20 @@ export default function Dashboard() {
           setQrDataUrl(dataUrl);
           setQrSvg(svg);
           setQrError("");
+          if (pendingQrTrackRef.current) {
+            const { source } = pendingQrTrackRef.current;
+            pendingQrTrackRef.current = null;
+            const colorMode =
+              qrFg.toLowerCase() === "#111111" && qrBg.toLowerCase() === "#ffffff"
+                ? "default-colors"
+                : "custom-colors";
+            trackClientEvent({
+              eventType: "qr_generated",
+              pagePath: "/",
+              source,
+              optionSummary: `${source} | ${colorMode}`,
+            });
+          }
         }
       } catch {
         if (!cancelled) {
@@ -298,6 +314,7 @@ export default function Dashboard() {
       setQrError("Enter text or a URL to generate a QR code.");
       return;
     }
+    pendingQrTrackRef.current = { source: "custom" };
     setQrPreviewText(normalizeQrInput(value));
     setQrSource("custom");
     notify("QR code ready.");
@@ -305,6 +322,7 @@ export default function Dashboard() {
 
   function showLinkQr(link: LinkItem) {
     setSelectedId(link.id);
+    pendingQrTrackRef.current = { source: "link" };
     setQrPreviewText(link.shortUrl);
     setQrSource("link");
     setQrError("");
@@ -315,6 +333,7 @@ export default function Dashboard() {
   }
 
   function downloadQr(format: "png" | "svg") {
+    if (!hasQr) return;
     const name = `pencoder-qr.${format}`;
     const blob = format === "svg" ? new Blob([qrSvg], { type: "image/svg+xml" }) : dataUrlToBlob(qrDataUrl);
     const href = URL.createObjectURL(blob);
@@ -325,6 +344,15 @@ export default function Dashboard() {
     a.click();
     a.remove();
     URL.revokeObjectURL(href);
+    const colorMode =
+      qrFg.toLowerCase() === "#111111" && qrBg.toLowerCase() === "#ffffff" ? "default-colors" : "custom-colors";
+    trackClientEvent({
+      eventType: "qr_downloaded",
+      pagePath: "/",
+      exportFormat: format,
+      source: qrSource,
+      optionSummary: `${qrSource} | ${colorMode}`,
+    });
   }
 
   function dataUrlToBlob(dataUrl: string) {

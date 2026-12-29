@@ -27,6 +27,7 @@ import BarcodePreview from "./BarcodePreview";
 import BarcodeCustomization from "./BarcodeCustomization";
 import BarcodeDownload from "./BarcodeDownload";
 import WorkspaceShell from "@/components/WorkspaceShell";
+import { trackClientEvent } from "@/lib/track-client";
 
 type JsBarcodeFn = (svg: SVGSVGElement, text: string, options: Record<string, unknown>) => void;
 
@@ -47,6 +48,7 @@ export default function BarcodeGenerator() {
   const [busy, setBusy] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const noticeTimer = useRef<number | null>(null);
+  const lastRecordedBarcodeRef = useRef<string>("");
 
   const format = BARCODE_FORMAT_MAP[formatId];
   const validation = useMemo(
@@ -74,6 +76,31 @@ export default function BarcodeGenerator() {
     },
     []
   );
+
+  const recordBarcodeGenerated = useCallback(() => {
+    if (!validation.valid || activeError) return;
+    const key = `${formatId}:${validation.value}`;
+    if (lastRecordedBarcodeRef.current === key) return;
+    lastRecordedBarcodeRef.current = key;
+    const colorMode =
+      settings.foreground.toLowerCase() === "#111111" && settings.background.toLowerCase() === "#ffffff"
+        ? "default-colors"
+        : "custom-colors";
+    trackClientEvent({
+      eventType: "barcode_generated",
+      pagePath: "/barcode",
+      format: formatId,
+      optionSummary: settings.mod43 && formatId === "CODE39" ? `${colorMode} | mod43` : colorMode,
+    });
+  }, [validation, activeError, formatId, settings.foreground, settings.background, settings.mod43]);
+
+  useEffect(() => {
+    if (!hasBarcode || !validation.valid) return;
+    const timer = window.setTimeout(() => {
+      recordBarcodeGenerated();
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [hasBarcode, validation.valid, recordBarcodeGenerated]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -152,6 +179,13 @@ export default function BarcodeGenerator() {
         new Blob([markup], { type: "image/svg+xml;charset=utf-8" }),
         `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.svg`
       );
+      recordBarcodeGenerated();
+      trackClientEvent({
+        eventType: "barcode_downloaded",
+        pagePath: "/barcode",
+        format: formatId,
+        exportFormat: "svg",
+      });
       setActionError("");
       notify("SVG downloaded.");
     } catch {
@@ -173,6 +207,13 @@ export default function BarcodeGenerator() {
       const markup = serializeSvg(svg, pngWidth, pngHeight);
       const blob = await svgToPngBlob(markup, pngWidth, pngHeight, settings.background);
       downloadBlob(blob, `pencoder-${format.id.toLowerCase()}-${fileSlug(validation.displayText)}.png`);
+      recordBarcodeGenerated();
+      trackClientEvent({
+        eventType: "barcode_downloaded",
+        pagePath: "/barcode",
+        format: formatId,
+        exportFormat: "png",
+      });
       setActionError("");
       notify("High-resolution PNG downloaded.");
     } catch (err) {
@@ -306,8 +347,10 @@ export default function BarcodeGenerator() {
             hasData={validation.valid}
             busy={busy}
             onGenerate={() => {
-              if (hasBarcode) notify(`${format.label} barcode is ready.`);
-              else setActionError(activeError || "Enter valid barcode data first.");
+              if (hasBarcode) {
+                recordBarcodeGenerated();
+                notify(`${format.label} barcode is ready.`);
+              } else setActionError(activeError || "Enter valid barcode data first.");
             }}
             onDownloadPng={() => void downloadPng()}
             onDownloadSvg={downloadSvg}

@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  deriveRedirectVisitorId,
+  extractCountry,
+  extractDevice,
+  recordAnalyticsEvent,
+} from "@/lib/analytics-events";
 import { prisma, withPrismaRetry } from "@/lib/prisma";
 import { getDevice } from "@/lib/url";
 
@@ -16,15 +22,31 @@ export async function GET(request: NextRequest, { params }: Context) {
   try {
     const userAgent = request.headers.get("user-agent") || "";
     const source = request.nextUrl.searchParams.get("src") === "qr" ? "qr" : "link";
-    await withPrismaRetry(() => prisma.click.create({
+    const country = extractCountry(request);
+    const device = extractDevice(request) || getDevice(userAgent);
+    const click = await withPrismaRetry(() => prisma.click.create({
       data: {
         linkId: link.id,
         referrer: request.headers.get("referer"),
         userAgent: userAgent.slice(0, 500),
-        device: getDevice(userAgent),
+        device,
+        country,
         source
       }
     }), 2);
+
+    const visitor = deriveRedirectVisitorId(request);
+    await recordAnalyticsEvent({
+      eventType: "short_link_clicked",
+      visitorId: visitor.visitorId,
+      resourceId: link.id,
+      pagePath: `/${link.code}`,
+      source,
+      device,
+      country,
+      dedupeKey: `clk:${click.id}`,
+      upsertVisitor: visitor.hasCookie,
+    });
   } catch (error) {
     console.error("Click tracking failed:", error);
   }

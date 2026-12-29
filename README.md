@@ -1,4 +1,4 @@
-﻿# pencoder
+# pencoder
 
 A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Router, TypeScript, Tailwind CSS, Prisma and SQLite/PostgreSQL.
 
@@ -33,6 +33,9 @@ A Next.js URL shortener and dynamic QR-code platform. Built with Next.js App Rou
 2. Set environment variables in Vercel:
    - `DATABASE_URL` — a hosted database connection string (SQLite files do **not** persist on Vercel). This project uses PostgreSQL (`prisma/schema.prisma`), so use Vercel Postgres, Neon, Supabase, etc.
    - `NEXT_PUBLIC_APP_URL` — your Vercel URL, e.g. `https://your-app.vercel.app` (no trailing slash)
+   - `ADMIN_PASSWORD` — strong administrator password to unlock the private analytics dashboard at `/admin/analytics`
+   - `ADMIN_USERNAME` *(optional)* — require an admin username in addition to `ADMIN_PASSWORD`
+   - `ADMIN_SESSION_SECRET` *(optional)* — random secret for signing admin session cookies (`pencoder_admin`)
 3. Build command: `npm run build` (npm `postinstall` runs `prisma generate`).
 4. Create the tables in the production database once using the **same** `DATABASE_URL` as Vercel (e.g. `vercel env pull .env.production` first):
    ```bash
