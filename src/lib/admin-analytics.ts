@@ -1,12 +1,16 @@
+import { Prisma } from "@prisma/client";
 import { prisma, withPrismaRetry } from "@/lib/prisma";
 import { BARCODE_FORMAT_MAP, type BarcodeFormatId } from "@/components/barcode/barcode-config";
 import {
-  bucketKeyForDate,
   buildTimeBuckets,
   lagosDayKey,
   parseLagosDayStart,
   type AnalyticsWindow,
 } from "@/lib/analytics-dates";
+
+// Keep per-request concurrency equal to the bounded Prisma pool size so queries
+// never pile up waiting on pool connections (which triggers P2024).
+const ANALYTICS_DB_CONCURRENCY = 3;
 
 function pctChange(current: number, previous: number): number | null {
   if (previous === 0) return current === 0 ? 0 : null;
@@ -19,20 +23,37 @@ function shiftDay(dayKey: string, delta: number) {
   return d.toISOString().slice(0, 10);
 }
 
-async function countNewVisitorsInRange(visitorIds: string[], start: Date, end: Date): Promise<number> {
-  if (visitorIds.length === 0) return 0;
-  let total = 0;
-  for (let i = 0; i < visitorIds.length; i += 2000) {
-    const chunk = visitorIds.slice(i, i + 2000);
-    total += await withPrismaRetry(() =>
-      prisma.visitor.count({
-        where: { id: { in: chunk }, firstSeenAt: { gte: start, lte: end } },
-      })
-    );
-  }
-  return total;
+// Bind a JS Date as a UTC wall-clock `timestamp without time zone` (matching
+// Prisma's Postgres column type) so comparisons stay session-TimeZone independent
+// and can use the existing btree indexes on createdAt / clickedAt / firstSeenAt.
+function utcTimestamp(date: Date): Prisma.Sql {
+  return Prisma.sql`${date.toISOString()}::timestamptz AT TIME ZONE 'UTC'`;
 }
 
+async function runBounded(
+  tasks: Array<() => Promise<unknown>>,
+  concurrency = ANALYTICS_DB_CONCURRENCY
+): Promise<unknown[]> {
+  const results: unknown[] = new Array(tasks.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < tasks.length) {
+      const index = nextIndex++;
+      results[index] = await tasks[index]();
+    }
+  }
+
+  const workerCount = Math.min(concurrency, tasks.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
+
+// Analytics cards are independent read-only aggregates; wrapping them in an
+// interactive/batch $transaction would pin one connection and serialize every
+// query. Instead we push aggregation into Postgres (FILTER / COUNT DISTINCT),
+// return tiny aggregate rows, and run them at bounded concurrency. Each single
+// read query is retried individually only on transient connection drops.
 export async function getAdminAnalytics(options: {
   window: AnalyticsWindow;
   page?: number;
@@ -48,207 +69,404 @@ export async function getAdminAnalytics(options: {
   const weeklyStart = parseLagosDayStart(shiftDay(todayKey, -6));
   const monthlyStart = parseLagosDayStart(shiftDay(todayKey, -29));
 
+  const bucketFormat =
+    window.granularity === "hour" ? 'YYYY-MM-DD"T"HH24' : window.granularity === "month" ? "YYYY-MM" : "YYYY-MM-DD";
+
+  type EventTotalsRow = {
+    pageViews: number;
+    prevPageViews: number;
+    allTimePageViews: number;
+    qrGenerated: number;
+    prevQrGenerated: number;
+    allTimeQrGenerated: number;
+    qrDownloaded: number;
+    prevQrDownloaded: number;
+    allTimeQrDownloaded: number;
+    barcodeGenerated: number;
+    prevBarcodeGenerated: number;
+    allTimeBarcodeGenerated: number;
+    barcodeDownloaded: number;
+    prevBarcodeDownloaded: number;
+    allTimeBarcodeDownloaded: number;
+    uniqueVisitors: number;
+    prevUniqueVisitors: number;
+    uniqueLinkVisitors: number;
+    dailyVisitors: number;
+    weeklyVisitors: number;
+    monthlyVisitors: number;
+  };
+
+  type OtherTotalsRow = {
+    clicksCount: number;
+    prevClicksCount: number;
+    allTimeClicks: number;
+    qrScansCount: number;
+    allTimeQrScans: number;
+    dailyClicks: number;
+    weeklyClicks: number;
+    monthlyClicks: number;
+    linksCreated: number;
+    prevLinksCreated: number;
+    allTimeLinks: number;
+    allTimeVisitors: number;
+    newVisitors: number;
+  };
+
+  type EventSeriesRow = {
+    key: string;
+    visitors: number;
+    pageViews: number;
+    qrGenerated: number;
+    barcodeGenerated: number;
+    qrDownloads: number;
+    barcodeDownloads: number;
+  };
+
+  type ClickSeriesRow = { key: string; linkId: string; clicks: number };
+  type LinkSeriesRow = { key: string; linksCreated: number };
+  type DistinctCountRow = { kind: "page" | "device" | "country" | "link"; key: string; visitors: number };
+
+  const linkSelect = {
+    id: true,
+    code: true,
+    originalUrl: true,
+    title: true,
+    isActive: true,
+    expiresAt: true,
+    createdAt: true,
+    _count: { select: { clicks: true } },
+  } as const;
+
+  const requestedSkip = (page - 1) * pageSize;
+
+  const tasks = [
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<EventTotalsRow[]>`
+        SELECT
+          COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "pageViews",
+          COUNT(*) FILTER (WHERE "eventType" = 'page_view' AND "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevPageViews",
+          COUNT(*) FILTER (WHERE "eventType" = 'page_view')::int AS "allTimePageViews",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_generated' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "qrGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_generated' AND "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevQrGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_generated')::int AS "allTimeQrGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_downloaded' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "qrDownloaded",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_downloaded' AND "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevQrDownloaded",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_downloaded')::int AS "allTimeQrDownloaded",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_generated' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "barcodeGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_generated' AND "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevBarcodeGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_generated')::int AS "allTimeBarcodeGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_downloaded' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "barcodeDownloaded",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_downloaded' AND "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevBarcodeDownloaded",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_downloaded')::int AS "allTimeBarcodeDownloaded",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "uniqueVisitors",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevUniqueVisitors",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "eventType" = 'short_link_clicked' AND "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "uniqueLinkVisitors",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "createdAt" >= ${utcTimestamp(dailyStart)})::int AS "dailyVisitors",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "createdAt" >= ${utcTimestamp(weeklyStart)})::int AS "weeklyVisitors",
+          COUNT(DISTINCT "visitorId") FILTER (WHERE "createdAt" >= ${utcTimestamp(monthlyStart)})::int AS "monthlyVisitors"
+        FROM "AnalyticsEvent"
+      `),
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<OtherTotalsRow[]>`
+        WITH click_agg AS (
+          SELECT
+            COUNT(*) FILTER (WHERE "clickedAt" >= ${utcTimestamp(start)} AND "clickedAt" <= ${utcTimestamp(end)})::int AS "clicksCount",
+            COUNT(*) FILTER (WHERE "clickedAt" >= ${utcTimestamp(prevStart)} AND "clickedAt" < ${utcTimestamp(prevEnd)})::int AS "prevClicksCount",
+            COUNT(*)::int AS "allTimeClicks",
+            COUNT(*) FILTER (WHERE "source" = 'qr' AND "clickedAt" >= ${utcTimestamp(start)} AND "clickedAt" <= ${utcTimestamp(end)})::int AS "qrScansCount",
+            COUNT(*) FILTER (WHERE "source" = 'qr')::int AS "allTimeQrScans",
+            COUNT(*) FILTER (WHERE "clickedAt" >= ${utcTimestamp(dailyStart)})::int AS "dailyClicks",
+            COUNT(*) FILTER (WHERE "clickedAt" >= ${utcTimestamp(weeklyStart)})::int AS "weeklyClicks",
+            COUNT(*) FILTER (WHERE "clickedAt" >= ${utcTimestamp(monthlyStart)})::int AS "monthlyClicks"
+          FROM "Click"
+        ),
+        link_agg AS (
+          SELECT
+            COUNT(*) FILTER (WHERE "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)})::int AS "linksCreated",
+            COUNT(*) FILTER (WHERE "createdAt" >= ${utcTimestamp(prevStart)} AND "createdAt" < ${utcTimestamp(prevEnd)})::int AS "prevLinksCreated",
+            COUNT(*)::int AS "allTimeLinks"
+          FROM "Link"
+        )
+        SELECT
+          c.*,
+          l.*,
+          (SELECT COUNT(*)::int FROM "Visitor") AS "allTimeVisitors",
+          (
+            SELECT COUNT(*)::int
+            FROM "Visitor" v
+            WHERE v."firstSeenAt" >= ${utcTimestamp(start)}
+              AND v."firstSeenAt" <= ${utcTimestamp(end)}
+              AND EXISTS (
+                SELECT 1
+                FROM "AnalyticsEvent" e
+                WHERE e."visitorId" = v."id"
+                  AND e."createdAt" >= ${utcTimestamp(start)}
+                  AND e."createdAt" <= ${utcTimestamp(end)}
+              )
+          ) AS "newVisitors"
+        FROM click_agg c CROSS JOIN link_agg l
+      `),
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<EventSeriesRow[]>`
+        SELECT
+          to_char("createdAt" + INTERVAL '1 hour', ${bucketFormat}) AS "key",
+          COUNT(DISTINCT "visitorId")::int AS "visitors",
+          COUNT(*) FILTER (WHERE "eventType" = 'page_view')::int AS "pageViews",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_generated')::int AS "qrGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_generated')::int AS "barcodeGenerated",
+          COUNT(*) FILTER (WHERE "eventType" = 'qr_downloaded')::int AS "qrDownloads",
+          COUNT(*) FILTER (WHERE "eventType" = 'barcode_downloaded')::int AS "barcodeDownloads"
+        FROM "AnalyticsEvent"
+        WHERE "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY 1
+      `),
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<ClickSeriesRow[]>`
+        SELECT
+          to_char("clickedAt" + INTERVAL '1 hour', ${bucketFormat}) AS "key",
+          "linkId",
+          COUNT(*)::int AS "clicks"
+        FROM "Click"
+        WHERE "clickedAt" >= ${utcTimestamp(start)} AND "clickedAt" <= ${utcTimestamp(end)}
+        GROUP BY 1, "linkId"
+      `),
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<LinkSeriesRow[]>`
+        SELECT
+          to_char("createdAt" + INTERVAL '1 hour', ${bucketFormat}) AS "key",
+          COUNT(*)::int AS "linksCreated"
+        FROM "Link"
+        WHERE "createdAt" >= ${utcTimestamp(start)} AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY 1
+      `),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["pagePath"],
+          where: { eventType: "page_view", pagePath: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+          orderBy: { _count: { pagePath: "desc" } },
+          take: 15,
+        })
+      ),
+    () =>
+      withPrismaRetry(() => prisma.$queryRaw<DistinctCountRow[]>`
+        SELECT 'page'::text AS kind, "pagePath" AS key, COUNT(DISTINCT "visitorId")::int AS visitors
+        FROM "AnalyticsEvent"
+        WHERE "eventType" = 'page_view'
+          AND "pagePath" IS NOT NULL
+          AND "visitorId" IS NOT NULL
+          AND "createdAt" >= ${utcTimestamp(start)}
+          AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY "pagePath"
+        UNION ALL
+        SELECT 'device'::text AS kind, "device" AS key, COUNT(DISTINCT "visitorId")::int AS visitors
+        FROM "AnalyticsEvent"
+        WHERE "device" IS NOT NULL
+          AND "visitorId" IS NOT NULL
+          AND "createdAt" >= ${utcTimestamp(start)}
+          AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY "device"
+        UNION ALL
+        SELECT 'country'::text AS kind, "country" AS key, COUNT(DISTINCT "visitorId")::int AS visitors
+        FROM "AnalyticsEvent"
+        WHERE "country" IS NOT NULL
+          AND "visitorId" IS NOT NULL
+          AND "createdAt" >= ${utcTimestamp(start)}
+          AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY "country"
+        UNION ALL
+        SELECT 'link'::text AS kind, "resourceId" AS key, COUNT(DISTINCT "visitorId")::int AS visitors
+        FROM "AnalyticsEvent"
+        WHERE "eventType" = 'short_link_clicked'
+          AND "resourceId" IS NOT NULL
+          AND "visitorId" IS NOT NULL
+          AND "createdAt" >= ${utcTimestamp(start)}
+          AND "createdAt" <= ${utcTimestamp(end)}
+        GROUP BY "resourceId"
+      `),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["source"],
+          where: { eventType: "qr_generated", createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["optionSummary"],
+          where: { eventType: "qr_generated", optionSummary: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+          orderBy: { _count: { optionSummary: "desc" } },
+          take: 10,
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["exportFormat"],
+          where: { eventType: "qr_downloaded", exportFormat: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["format"],
+          where: { eventType: "barcode_generated", format: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+          orderBy: { _count: { format: "desc" } },
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["format"],
+          where: { eventType: "barcode_downloaded", format: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.analyticsEvent.groupBy({
+          by: ["exportFormat"],
+          where: { eventType: "barcode_downloaded", exportFormat: { not: null }, createdAt: { gte: start, lte: end } },
+          _count: { _all: true },
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.link.findMany({
+          select: linkSelect,
+          orderBy: [{ clicks: { _count: "desc" } }, { createdAt: "desc" }],
+          take: 250,
+        })
+      ),
+    () =>
+      withPrismaRetry(() =>
+        prisma.link.findMany({
+          select: linkSelect,
+          orderBy: { createdAt: "desc" },
+          skip: requestedSkip,
+          take: pageSize,
+        })
+      ),
+  ];
+
   const [
-    // Current period event counts
-    pageViews,
-    qrGenerated,
-    qrDownloaded,
-    barcodeGenerated,
-    barcodeDownloaded,
-    linksCreated,
-    clicksCount,
-    qrScansCount,
-    // Previous period counts for delta comparisons
-    prevPageViews,
-    prevQrGenerated,
-    prevQrDownloaded,
-    prevBarcodeGenerated,
-    prevBarcodeDownloaded,
-    prevLinksCreated,
-    prevClicksCount,
-    // All-time totals
-    allTimeVisitors,
-    allTimePageViews,
-    allTimeLinks,
-    allTimeClicks,
-    allTimeQrGenerated,
-    allTimeQrDownloaded,
-    allTimeBarcodeGenerated,
-    allTimeBarcodeDownloaded,
-    allTimeQrScans,
-    // Reference daily/weekly/monthly visitors & clicks
-    dailyClicksRef,
-    weeklyClicksRef,
-    monthlyClicksRef,
-    dailyVisitorRows,
-    weeklyVisitorRows,
-    monthlyVisitorRows,
-    // Active visitors in current & prev window
-    activeVisitorRows,
-    prevVisitorRows,
-    linkVisitorRows,
-    // Time series lightweight projections
-    periodEvents,
-    periodClicks,
-    periodLinks,
-    // Audience & tool groupings
+    eventTotalsRows,
+    otherTotalsRows,
+    eventSeriesRows,
+    clickSeriesRows,
+    linkSeriesRows,
     pageGroupRows,
-    pageVisitorDistinctRows,
-    deviceDistinctRows,
-    countryDistinctRows,
+    distinctCountRows,
     qrSourceRows,
     qrOptionRows,
     qrExportRows,
     barcodeFormatGenRows,
     barcodeFormatDlRows,
     barcodeExportRows,
-    // Links pagination base
-    totalLinksInCatalog,
-  ] = await withPrismaRetry(() =>
-    Promise.all([
-      prisma.analyticsEvent.count({ where: { eventType: "page_view", createdAt: { gte: start, lte: end } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_generated", createdAt: { gte: start, lte: end } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_downloaded", createdAt: { gte: start, lte: end } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_generated", createdAt: { gte: start, lte: end } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_downloaded", createdAt: { gte: start, lte: end } } }),
-      prisma.link.count({ where: { createdAt: { gte: start, lte: end } } }),
-      prisma.click.count({ where: { clickedAt: { gte: start, lte: end } } }),
-      prisma.click.count({ where: { source: "qr", clickedAt: { gte: start, lte: end } } }),
+    allCatalogLinks,
+    requestedRecentLinks,
+  ] = (await runBounded(tasks)) as [
+    EventTotalsRow[],
+    OtherTotalsRow[],
+    EventSeriesRow[],
+    ClickSeriesRow[],
+    LinkSeriesRow[],
+    Array<{ pagePath: string | null; _count: { _all: number } }>,
+    DistinctCountRow[],
+    Array<{ source: string | null; _count: { _all: number } }>,
+    Array<{ optionSummary: string | null; _count: { _all: number } }>,
+    Array<{ exportFormat: string | null; _count: { _all: number } }>,
+    Array<{ format: string | null; _count: { _all: number } }>,
+    Array<{ format: string | null; _count: { _all: number } }>,
+    Array<{ exportFormat: string | null; _count: { _all: number } }>,
+    Array<{
+      id: string;
+      code: string;
+      originalUrl: string;
+      title: string | null;
+      isActive: boolean;
+      expiresAt: Date | null;
+      createdAt: Date;
+      _count: { clicks: number };
+    }>,
+    Array<{
+      id: string;
+      code: string;
+      originalUrl: string;
+      title: string | null;
+      isActive: boolean;
+      expiresAt: Date | null;
+      createdAt: Date;
+      _count: { clicks: number };
+    }>,
+  ];
 
-      prisma.analyticsEvent.count({ where: { eventType: "page_view", createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_generated", createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_downloaded", createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_generated", createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_downloaded", createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.link.count({ where: { createdAt: { gte: prevStart, lt: prevEnd } } }),
-      prisma.click.count({ where: { clickedAt: { gte: prevStart, lt: prevEnd } } }),
+  const eventTotals = eventTotalsRows[0];
+  const otherTotals = otherTotalsRows[0];
+  const totalLinksInCatalog = otherTotals.allTimeLinks;
+  const totalPages = Math.max(1, Math.ceil(totalLinksInCatalog / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const skip = (safePage - 1) * pageSize;
 
-      prisma.visitor.count(),
-      prisma.analyticsEvent.count({ where: { eventType: "page_view" } }),
-      prisma.link.count(),
-      prisma.click.count(),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_generated" } }),
-      prisma.analyticsEvent.count({ where: { eventType: "qr_downloaded" } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_generated" } }),
-      prisma.analyticsEvent.count({ where: { eventType: "barcode_downloaded" } }),
-      prisma.click.count({ where: { source: "qr" } }),
+  // Only refetch when the requested page had to be clamped to totalPages.
+  const recentLinksPage =
+    safePage === page
+      ? requestedRecentLinks
+      : await withPrismaRetry(() =>
+          prisma.link.findMany({
+            select: linkSelect,
+            orderBy: { createdAt: "desc" },
+            skip,
+            take: pageSize,
+          })
+        );
 
-      prisma.click.count({ where: { clickedAt: { gte: dailyStart } } }),
-      prisma.click.count({ where: { clickedAt: { gte: weeklyStart } } }),
-      prisma.click.count({ where: { clickedAt: { gte: monthlyStart } } }),
-      prisma.analyticsEvent.findMany({
-        where: { visitorId: { not: null }, createdAt: { gte: dailyStart } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { visitorId: { not: null }, createdAt: { gte: weeklyStart } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { visitorId: { not: null }, createdAt: { gte: monthlyStart } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
+  const {
+    pageViews,
+    prevPageViews,
+    allTimePageViews,
+    qrGenerated,
+    prevQrGenerated,
+    allTimeQrGenerated,
+    qrDownloaded,
+    prevQrDownloaded,
+    allTimeQrDownloaded,
+    barcodeGenerated,
+    prevBarcodeGenerated,
+    allTimeBarcodeGenerated,
+    barcodeDownloaded,
+    prevBarcodeDownloaded,
+    allTimeBarcodeDownloaded,
+    uniqueVisitors,
+    prevUniqueVisitors,
+    uniqueLinkVisitors,
+    dailyVisitors,
+    weeklyVisitors,
+    monthlyVisitors,
+  } = eventTotals;
 
-      prisma.analyticsEvent.findMany({
-        where: { visitorId: { not: null }, createdAt: { gte: start, lte: end } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { visitorId: { not: null }, createdAt: { gte: prevStart, lt: prevEnd } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { eventType: "short_link_clicked", visitorId: { not: null }, createdAt: { gte: start, lte: end } },
-        distinct: ["visitorId"],
-        select: { visitorId: true },
-      }),
+  const {
+    clicksCount,
+    prevClicksCount,
+    allTimeClicks,
+    qrScansCount,
+    allTimeQrScans,
+    dailyClicks,
+    weeklyClicks,
+    monthlyClicks,
+    linksCreated,
+    prevLinksCreated,
+    allTimeLinks,
+    allTimeVisitors,
+    newVisitors,
+  } = otherTotals;
 
-      prisma.analyticsEvent.findMany({
-        where: { createdAt: { gte: start, lte: end } },
-        select: { eventType: true, createdAt: true, visitorId: true },
-      }),
-      prisma.click.findMany({
-        where: { clickedAt: { gte: start, lte: end } },
-        select: { clickedAt: true, linkId: true },
-      }),
-      prisma.link.findMany({
-        where: { createdAt: { gte: start, lte: end } },
-        select: { createdAt: true },
-      }),
-
-      prisma.analyticsEvent.groupBy({
-        by: ["pagePath"],
-        where: { eventType: "page_view", pagePath: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-        orderBy: { _count: { pagePath: "desc" } },
-        take: 15,
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { eventType: "page_view", pagePath: { not: null }, visitorId: { not: null }, createdAt: { gte: start, lte: end } },
-        distinct: ["pagePath", "visitorId"],
-        select: { pagePath: true, visitorId: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { device: { not: null }, visitorId: { not: null }, createdAt: { gte: start, lte: end } },
-        distinct: ["visitorId", "device"],
-        select: { device: true },
-      }),
-      prisma.analyticsEvent.findMany({
-        where: { country: { not: null }, visitorId: { not: null }, createdAt: { gte: start, lte: end } },
-        distinct: ["visitorId", "country"],
-        select: { country: true },
-      }),
-
-      prisma.analyticsEvent.groupBy({
-        by: ["source"],
-        where: { eventType: "qr_generated", createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-      }),
-      prisma.analyticsEvent.groupBy({
-        by: ["optionSummary"],
-        where: { eventType: "qr_generated", optionSummary: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-        orderBy: { _count: { optionSummary: "desc" } },
-        take: 10,
-      }),
-      prisma.analyticsEvent.groupBy({
-        by: ["exportFormat"],
-        where: { eventType: "qr_downloaded", exportFormat: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-      }),
-
-      prisma.analyticsEvent.groupBy({
-        by: ["format"],
-        where: { eventType: "barcode_generated", format: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-        orderBy: { _count: { format: "desc" } },
-      }),
-      prisma.analyticsEvent.groupBy({
-        by: ["format"],
-        where: { eventType: "barcode_downloaded", format: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-      }),
-      prisma.analyticsEvent.groupBy({
-        by: ["exportFormat"],
-        where: { eventType: "barcode_downloaded", exportFormat: { not: null }, createdAt: { gte: start, lte: end } },
-        _count: { _all: true },
-      }),
-
-      prisma.link.count(),
-    ])
-  );
-
-  const activeVisitorIds = activeVisitorRows
-    .map((r) => r.visitorId)
-    .filter((id): id is string => typeof id === "string");
-  const uniqueVisitors = activeVisitorIds.length;
-  const prevUniqueVisitors = prevVisitorRows.length;
-  const newVisitors = await countNewVisitorsInRange(activeVisitorIds, start, end);
   const returningVisitors = Math.max(0, uniqueVisitors - newVisitors);
 
   const totalDownloads = qrDownloaded + barcodeDownloaded;
@@ -263,7 +481,7 @@ export async function getAdminAnalytics(options: {
       {
         key: b.key,
         label: b.label,
-        visitorSet: new Set<string>(),
+        visitors: 0,
         pageViews: 0,
         clicks: 0,
         linksCreated: 0,
@@ -276,41 +494,34 @@ export async function getAdminAnalytics(options: {
     ])
   );
 
-  for (const ev of periodEvents) {
-    const key = bucketKeyForDate(ev.createdAt, window.granularity);
-    const entry = bucketMap.get(key);
+  for (const row of eventSeriesRows) {
+    const entry = bucketMap.get(row.key);
     if (!entry) continue;
-    if (ev.visitorId) entry.visitorSet.add(ev.visitorId);
-    if (ev.eventType === "page_view") entry.pageViews += 1;
-    else if (ev.eventType === "qr_generated") entry.qrGenerated += 1;
-    else if (ev.eventType === "barcode_generated") entry.barcodeGenerated += 1;
-    else if (ev.eventType === "qr_downloaded") {
-      entry.qrDownloads += 1;
-      entry.totalDownloads += 1;
-    } else if (ev.eventType === "barcode_downloaded") {
-      entry.barcodeDownloads += 1;
-      entry.totalDownloads += 1;
-    }
+    entry.visitors = row.visitors;
+    entry.pageViews = row.pageViews;
+    entry.qrGenerated = row.qrGenerated;
+    entry.barcodeGenerated = row.barcodeGenerated;
+    entry.qrDownloads = row.qrDownloads;
+    entry.barcodeDownloads = row.barcodeDownloads;
+    entry.totalDownloads = row.qrDownloads + row.barcodeDownloads;
   }
 
   const periodClicksByLink = new Map<string, number>();
-  for (const click of periodClicks) {
-    periodClicksByLink.set(click.linkId, (periodClicksByLink.get(click.linkId) || 0) + 1);
-    const key = bucketKeyForDate(click.clickedAt, window.granularity);
-    const entry = bucketMap.get(key);
-    if (entry) entry.clicks += 1;
+  for (const row of clickSeriesRows) {
+    periodClicksByLink.set(row.linkId, (periodClicksByLink.get(row.linkId) || 0) + row.clicks);
+    const entry = bucketMap.get(row.key);
+    if (entry) entry.clicks += row.clicks;
   }
 
-  for (const link of periodLinks) {
-    const key = bucketKeyForDate(link.createdAt, window.granularity);
-    const entry = bucketMap.get(key);
-    if (entry) entry.linksCreated += 1;
+  for (const row of linkSeriesRows) {
+    const entry = bucketMap.get(row.key);
+    if (entry) entry.linksCreated += row.linksCreated;
   }
 
   const series = Array.from(bucketMap.values()).map((b) => ({
     key: b.key,
     label: b.label,
-    visitors: b.visitorSet.size,
+    visitors: b.visitors,
     pageViews: b.pageViews,
     clicks: b.clicks,
     linksCreated: b.linksCreated,
@@ -321,12 +532,19 @@ export async function getAdminAnalytics(options: {
     totalDownloads: b.totalDownloads,
   }));
 
-  // Most visited pages
+  // Distinct-visitor breakdowns (page, device, country, link)
   const uniquePerPage = new Map<string, number>();
-  for (const row of pageVisitorDistinctRows) {
-    if (!row.pagePath) continue;
-    uniquePerPage.set(row.pagePath, (uniquePerPage.get(row.pagePath) || 0) + 1);
+  const deviceCounts = new Map<string, number>();
+  const countryCounts = new Map<string, number>();
+  const uniqueClickVisitorsByLink = new Map<string, number>();
+  for (const row of distinctCountRows) {
+    if (row.kind === "page") uniquePerPage.set(row.key, row.visitors);
+    else if (row.kind === "device") deviceCounts.set(row.key, row.visitors);
+    else if (row.kind === "country") countryCounts.set(row.key, row.visitors);
+    else if (row.kind === "link") uniqueClickVisitorsByLink.set(row.key, row.visitors);
   }
+
+  // Most visited pages
   const topPages = pageGroupRows
     .filter((r): r is typeof r & { pagePath: string } => typeof r.pagePath === "string")
     .map((r) => ({
@@ -336,21 +554,10 @@ export async function getAdminAnalytics(options: {
     }));
 
   // Audience: Devices & Countries
-  const deviceCounts = new Map<string, number>();
-  for (const row of deviceDistinctRows) {
-    if (!row.device) continue;
-    deviceCounts.set(row.device, (deviceCounts.get(row.device) || 0) + 1);
-  }
   const devices = ["Desktop", "Mobile", "Tablet"].map((name) => ({
     device: name,
     visitors: deviceCounts.get(name) || 0,
   }));
-
-  const countryCounts = new Map<string, number>();
-  for (const row of countryDistinctRows) {
-    if (!row.country) continue;
-    countryCounts.set(row.country, (countryCounts.get(row.country) || 0) + 1);
-  }
   const countries = Array.from(countryCounts.entries())
     .map(([country, visitors]) => ({ country, visitors }))
     .sort((a, b) => b.visitors - a.visitors)
@@ -392,62 +599,6 @@ export async function getAdminAnalytics(options: {
     }
     return map;
   };
-
-  // Paginated link performance (most clicked in period + recent created)
-  const totalPages = Math.max(1, Math.ceil(totalLinksInCatalog / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const skip = (safePage - 1) * pageSize;
-
-  const [allCatalogLinks, recentLinksPage, linkUniqueRows] = await withPrismaRetry(() =>
-    Promise.all([
-      prisma.link.findMany({
-        select: {
-          id: true,
-          code: true,
-          originalUrl: true,
-          title: true,
-          isActive: true,
-          expiresAt: true,
-          createdAt: true,
-          _count: { select: { clicks: true } },
-        },
-        orderBy: [{ clicks: { _count: "desc" } }, { createdAt: "desc" }],
-        take: 250,
-      }),
-      prisma.link.findMany({
-        select: {
-          id: true,
-          code: true,
-          originalUrl: true,
-          title: true,
-          isActive: true,
-          expiresAt: true,
-          createdAt: true,
-          _count: { select: { clicks: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: pageSize,
-      }),
-      prisma.analyticsEvent.findMany({
-        where: {
-          eventType: "short_link_clicked",
-          resourceId: { not: null },
-          visitorId: { not: null },
-          createdAt: { gte: start, lte: end },
-        },
-        distinct: ["resourceId", "visitorId"],
-        select: { resourceId: true },
-      }),
-    ])
-  );
-
-  const uniqueClickVisitorsByLink = new Map<string, number>();
-  for (const row of linkUniqueRows) {
-    if (row.resourceId) {
-      uniqueClickVisitorsByLink.set(row.resourceId, (uniqueClickVisitorsByLink.get(row.resourceId) || 0) + 1);
-    }
-  }
 
   const rankedLinks = allCatalogLinks
     .map((l) => ({
@@ -535,15 +686,15 @@ export async function getAdminAnalytics(options: {
       },
     },
     trafficSummary: {
-      dailyVisitors: dailyVisitorRows.length,
-      weeklyVisitors: weeklyVisitorRows.length,
-      monthlyVisitors: monthlyVisitorRows.length,
-      dailyClicks: dailyClicksRef,
-      weeklyClicks: weeklyClicksRef,
-      monthlyClicks: monthlyClicksRef,
+      dailyVisitors,
+      weeklyVisitors,
+      monthlyVisitors,
+      dailyClicks,
+      weeklyClicks,
+      monthlyClicks,
       newVisitors,
       returningVisitors,
-      uniqueLinkVisitors: linkVisitorRows.length,
+      uniqueLinkVisitors,
       verifiedQrScans: qrScansCount,
       allTimeQrScans,
     },

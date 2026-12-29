@@ -61,20 +61,26 @@ const EXPORT_OPTIONS: Array<{ id: ExportDataset; label: string }> = [
   { id: "downloads", label: "Downloads" },
 ];
 
-export default function AdminAnalyticsDashboard({ initialData }: { initialData: AdminAnalyticsResponse }) {
+export default function AdminAnalyticsDashboard({
+  initialData,
+  initialError = "",
+}: {
+  initialData: AdminAnalyticsResponse | null;
+  initialError?: string;
+}) {
   const router = useRouter();
-  const [data, setData] = useState<AdminAnalyticsResponse>(initialData);
-  const [range, setRange] = useState<AnalyticsRange>(initialData.meta.range);
-  const [customFrom, setCustomFrom] = useState(initialData.meta.fromDay);
-  const [customTo, setCustomTo] = useState(initialData.meta.toDay);
-  const [appliedFrom, setAppliedFrom] = useState(initialData.meta.fromDay);
-  const [appliedTo, setAppliedTo] = useState(initialData.meta.toDay);
-  const [page, setPage] = useState(initialData.links.pagination.page);
+  const [data, setData] = useState<AdminAnalyticsResponse | null>(initialData);
+  const [range, setRange] = useState<AnalyticsRange>(initialData?.meta.range ?? "7d");
+  const [customFrom, setCustomFrom] = useState(initialData?.meta.fromDay ?? "");
+  const [customTo, setCustomTo] = useState(initialData?.meta.toDay ?? "");
+  const [appliedFrom, setAppliedFrom] = useState(initialData?.meta.fromDay ?? "");
+  const [appliedTo, setAppliedTo] = useState(initialData?.meta.toDay ?? "");
+  const [page, setPage] = useState(initialData?.links.pagination.page ?? 1);
   const [linkTab, setLinkTab] = useState<"top" | "recent">("top");
   const [exportDataset, setExportDataset] = useState<ExportDataset>("all");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -154,6 +160,7 @@ export default function AdminAnalyticsDashboard({ initialData }: { initialData: 
   }
 
   async function exportCsv() {
+    if (!data) return;
     setExporting(true);
     setError("");
     try {
@@ -200,12 +207,91 @@ export default function AdminAnalyticsDashboard({ initialData }: { initialData: 
     router.refresh();
   }
 
+  const totalDeviceVisitors = useMemo(
+    () => data?.audience.devices.reduce((acc, d) => acc + d.visitors, 0) ?? 0,
+    [data?.audience.devices]
+  );
+
+  if (!data) {
+    return (
+      <main className="min-h-screen bg-[#fafafa] text-neutral-900">
+        <header className="border-b border-line bg-white">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 md:px-9">
+            <div className="flex items-center gap-3">
+              <Link href="/" className="inline-flex items-center text-lg font-bold tracking-tight">
+                <Logo />
+              </Link>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-neutral-50 px-2.5 py-1 text-[11px] font-semibold text-neutral-700">
+                <ShieldCheck size={12} /> Admin Analytics
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+              >
+                <ExternalLink size={13} />
+                <span>Workspace</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-ink px-3.5 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+              >
+                <LogOut size={13} />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-[1440px] p-4 sm:p-6 md:p-9">
+          <div className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-white p-6 text-center shadow-soft sm:p-8">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <RefreshCw size={20} className={loading ? "animate-spin" : ""} />
+            </div>
+            <h1 className="mt-4 text-xl font-semibold text-neutral-950">Analytics temporarily unavailable</h1>
+            <p className="mt-2 text-sm text-red-700">
+              {error || "Could not load admin analytics right now. Please retry in a moment."}
+            </p>
+            <p className="mt-3 text-xs text-neutral-500">
+              Placeholder or zero metrics are never displayed when the database cannot be reached. Your short links and
+              public tools continue to work normally.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  void fetchAnalytics({
+                    nextRange: range,
+                    from: range === "custom" ? appliedFrom : undefined,
+                    to: range === "custom" ? appliedTo : undefined,
+                    nextPage: 1,
+                  })
+                }
+                disabled={loading}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-ink px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60"
+              >
+                {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                {loading ? "Retrying…" : "Retry loading analytics"}
+              </button>
+              <button
+                type="button"
+                onClick={() => router.refresh()}
+                disabled={loading}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-line bg-white px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-60"
+              >
+                Reload page
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const totalToolPeriod =
     data.tools.urlShortener.period + data.tools.qrGenerator.period + data.tools.barcodeGenerator.period;
-  const totalDeviceVisitors = useMemo(
-    () => data.audience.devices.reduce((acc, d) => acc + d.visitors, 0),
-    [data.audience.devices]
-  );
   const totalNewReturning =
     data.audience.newVsReturning.newVisitors + data.audience.newVsReturning.returningVisitors;
 

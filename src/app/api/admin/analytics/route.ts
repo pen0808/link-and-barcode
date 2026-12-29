@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE_HEADERS, requireAdminApi } from "@/lib/admin-auth";
 import { getAdminAnalytics } from "@/lib/admin-analytics";
 import { resolveAnalyticsWindow } from "@/lib/analytics-dates";
-import { describePrismaError } from "@/lib/prisma";
+import { describePrismaError, logPrismaServerError } from "@/lib/prisma";
 
 export async function GET(request: NextRequest) {
   const auth = requireAdminApi(request);
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     const data = await getAdminAnalytics({ window, page, pageSize });
     return NextResponse.json(data, { headers: NO_STORE_HEADERS });
   } catch (error) {
-    console.error("Admin analytics GET failed:", error);
+    logPrismaServerError("Admin analytics API GET", error);
     return NextResponse.json(
       { error: describePrismaError(error, "Could not load admin analytics.") },
       { status: 500, headers: NO_STORE_HEADERS }

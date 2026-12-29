@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { NO_STORE_HEADERS, requireAdminApi } from "@/lib/admin-auth";
 import { getAdminAnalytics } from "@/lib/admin-analytics";
 import { resolveAnalyticsWindow } from "@/lib/analytics-dates";
-import { describePrismaError } from "@/lib/prisma";
+import { describePrismaError, logPrismaServerError } from "@/lib/prisma";
 
 type ExportDataset = "all" | "traffic" | "links" | "qr" | "barcodes" | "downloads";
 const VALID_DATASETS = new Set<ExportDataset>(["all", "traffic", "links", "qr", "barcodes", "downloads"]);
@@ -145,7 +145,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("Admin analytics export failed:", error);
+    logPrismaServerError("Admin analytics CSV export", error);
     return NextResponse.json(
       { error: describePrismaError(error, "Could not export analytics CSV.") },
       { status: 500, headers: NO_STORE_HEADERS }
